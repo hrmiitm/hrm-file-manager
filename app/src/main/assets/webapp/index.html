@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="description" content="HRM File Manager - Modern Web Management Interface">
+  <meta name="theme-color" content="#0f172a">
+  <title>HRM File Manager</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body class="theme-dark">
+  <!-- Application Shell -->
+  <div id="app" class="app-container">
+    
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="header-left">
+        <button id="sidebarToggleBtn" class="btn-icon mobile-only" title="Toggle Navigation Menu" aria-label="Toggle Navigation">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 12h18M3 6h18M3 18h18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </button>
+        <div class="brand">
+          <div class="brand-logo">
+            <svg class="svg-icon logo-icon" viewBox="0 0 24 24">
+              <path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+              <path d="M12 11v6m-3-3h6" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <span class="brand-title">HRM File Manager</span>
+            <span class="brand-subtitle">Web Portal</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="header-center">
+        <div class="search-box">
+          <svg class="svg-icon search-icon" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <input type="search" id="searchInput" placeholder="Filter files in current folder... (Ctrl+F)" autocomplete="off" spellcheck="false">
+          <button id="searchClearBtn" class="btn-clear hidden" title="Clear filter" aria-label="Clear filter">&times;</button>
+        </div>
+      </div>
+
+      <div class="header-right">
+        <!-- Access Mode Pill -->
+        <div id="accessBadge" class="badge badge-access badge-full" title="Access Mode: Full Access">
+          <span class="badge-dot"></span>
+          <span class="badge-label">Full-Access</span>
+        </div>
+
+        <!-- PIN Status Indicator -->
+        <button id="authBadge" class="btn-badge" title="PIN Authentication Status">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <span id="authBadgeText">Unlocked</span>
+        </button>
+
+        <!-- Clipboard Sync Button -->
+        <button id="headerClipboardBtn" class="btn-icon btn-header-badge" title="Shared Clipboard (Sync with Phone)" aria-label="Shared Clipboard">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span id="clipboardBadgeCount" class="badge-count hidden">0</span>
+        </button>
+
+        <!-- Activity History Button -->
+        <button id="headerActivityBtn" class="btn-icon" title="Activity History & Logs" aria-label="Activity History">
+          <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+
+        <!-- View Mode Switch -->
+        <div class="view-switch">
+          <button id="viewListBtn" class="btn-icon active" title="Table / List View" aria-label="Table View">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+          <button id="viewGridBtn" class="btn-icon" title="Grid View" aria-label="Grid View">
+            <svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2"/><rect x="14" y="3" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2"/><rect x="14" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2"/><rect x="3" y="14" width="7" height="7" rx="1.5" stroke="currentColor" stroke-width="2"/></svg>
+          </button>
+        </div>
+
+        <!-- Theme Toggle -->
+        <button id="themeToggleBtn" class="btn-icon" title="Toggle Light / Dark Mode" aria-label="Toggle Theme">
+          <svg class="svg-icon icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5" stroke="currentColor" stroke-width="2"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          <svg class="svg-icon icon-moon hidden" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace Layout -->
+    <div class="workspace-body">
+      <!-- Backdrop for mobile sidebar -->
+      <div id="sidebarBackdrop" class="sidebar-backdrop"></div>
+
+      <!-- Collapsible Sidebar -->
+      <aside id="sidebar" class="sidebar">
+        <div class="sidebar-header mobile-only">
+          <span class="sidebar-title">HRM Navigation</span>
+          <button id="sidebarCloseBtn" class="btn-icon" aria-label="Close Sidebar">&times;</button>
+        </div>
+
+        <!-- Sidebar Content -->
+        <div class="sidebar-scrollable">
+          <!-- Storage Drives Section -->
+          <div class="sidebar-group">
+            <div class="sidebar-group-title">Storage Drives</div>
+            <div id="storageDrivesList" class="nav-list">
+              <a href="#" class="nav-item active" data-path="/storage/emulated/0" id="navInternalStorage">
+                <div class="nav-item-icon">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2" stroke="currentColor" stroke-width="2"/><circle cx="6" cy="12" r="1.5" fill="currentColor"/><circle cx="10" cy="12" r="1.5" fill="currentColor"/><path d="M14 12h6" stroke="currentColor" stroke-width="2"/></svg>
+                </div>
+                <div class="nav-item-content">
+                  <span class="nav-item-label">Internal Storage</span>
+                  <div class="drive-meter">
+                    <div class="drive-meter-fill" id="internalDriveBar" style="width: 45%;"></div>
+                  </div>
+                  <span class="nav-item-sub" id="internalDriveText">Calculating...</span>
+                </div>
+              </a>
+              <a href="#" class="nav-item hidden" data-path="/storage/sdcard1" id="navSdCard">
+                <div class="nav-item-icon">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 2h9l5 5v13a2 2 0 01-2 2H6a2 2 0 01-2-2V4a2 2 0 012-2z" stroke="currentColor" stroke-width="2"/><path d="M10 4v4m3-4v4m3-4v4" stroke="currentColor" stroke-width="1.5"/></svg>
+                </div>
+                <div class="nav-item-content">
+                  <span class="nav-item-label">SD Card</span>
+                  <span class="nav-item-sub" id="sdCardText">External Media</span>
+                </div>
+              </a>
+            </div>
+          </div>
+
+          <!-- Bookmarks / Common Directories -->
+          <div class="sidebar-group">
+            <div class="sidebar-group-title">Quick Bookmarks</div>
+            <nav class="nav-list">
+              <a href="#" class="nav-item" data-path="/storage/emulated/0/Download">
+                <div class="nav-item-icon color-blue">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <span class="nav-item-label">Downloads</span>
+              </a>
+              <a href="#" class="nav-item" data-path="/storage/emulated/0/DCIM">
+                <div class="nav-item-icon color-emerald">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="8.5" r="1.5" fill="currentColor"/><path d="M21 15l-5-5L5 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                </div>
+                <span class="nav-item-label">DCIM / Photos</span>
+              </a>
+              <a href="#" class="nav-item" data-path="/storage/emulated/0/Documents">
+                <div class="nav-item-icon color-amber">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                </div>
+                <span class="nav-item-label">Documents</span>
+              </a>
+              <a href="#" class="nav-item" data-path="/storage/emulated/0/Music">
+                <div class="nav-item-icon color-purple">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13M9 18a3 3 0 11-6 0 3 3 0 016 0zm12-2a3 3 0 11-6 0 3 3 0 016 0z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                </div>
+                <span class="nav-item-label">Music</span>
+              </a>
+              <a href="#" class="nav-item" data-path="/storage/emulated/0/Pictures">
+                <div class="nav-item-icon color-pink">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                </div>
+                <span class="nav-item-label">Pictures</span>
+              </a>
+              <a href="#" class="nav-item" data-path="/storage/emulated/0/Movies">
+                <div class="nav-item-icon color-indigo">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 4v16M17 4v16M3 8h4M3 16h4M17 8h4M17 16h4M3 4h18a1 1 0 011 1v14a1 1 0 01-1 1H3a1 1 0 01-1-1V5a1 1 0 011-1z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                </div>
+                <span class="nav-item-label">Movies / Video</span>
+              </a>
+            </nav>
+          </div>
+
+          <!-- Quick File Categories -->
+          <div class="sidebar-group">
+            <div class="sidebar-group-title">Filter By Category</div>
+            <div class="category-pills">
+              <button class="cat-pill" data-category="all">
+                <span class="cat-pill-text">All</span>
+              </button>
+              <button class="cat-pill" data-category="image">
+                <span class="cat-pill-dot color-emerald-bg"></span>
+                <span class="cat-pill-text">Images</span>
+              </button>
+              <button class="cat-pill" data-category="video">
+                <span class="cat-pill-dot color-indigo-bg"></span>
+                <span class="cat-pill-text">Videos</span>
+              </button>
+              <button class="cat-pill" data-category="audio">
+                <span class="cat-pill-dot color-purple-bg"></span>
+                <span class="cat-pill-text">Audio</span>
+              </button>
+              <button class="cat-pill" data-category="document">
+                <span class="cat-pill-dot color-amber-bg"></span>
+                <span class="cat-pill-text">Docs</span>
+              </button>
+              <button class="cat-pill" data-category="archive">
+                <span class="cat-pill-dot color-rose-bg"></span>
+                <span class="cat-pill-text">Archives</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Sharing & Activity Section -->
+          <div class="sidebar-group">
+            <div class="sidebar-group-title">Sharing & Activity</div>
+            <nav class="nav-list">
+              <a href="#" class="nav-item" id="sidebarClipboardBtn">
+                <div class="nav-item-icon color-blue">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="nav-item-content">
+                  <span class="nav-item-label">Clipboard Sync</span>
+                  <span class="nav-item-sub">Live share with phone</span>
+                </div>
+                <span id="sidebarClipboardCount" class="badge-count-sidebar hidden">0</span>
+              </a>
+              <a href="#" class="nav-item" id="sidebarActivityBtn">
+                <div class="nav-item-icon color-purple">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </div>
+                <div class="nav-item-content">
+                  <span class="nav-item-label">Activity Log</span>
+                  <span class="nav-item-sub">Recent operations</span>
+                </div>
+              </a>
+            </nav>
+          </div>
+        </div>
+
+        <!-- Sidebar Footer Server Status Card -->
+        <div class="sidebar-footer">
+          <div class="server-card">
+            <div class="server-card-header">
+              <span class="server-status-dot online"></span>
+              <span class="server-name" id="serverDeviceName">Android HRM Server</span>
+            </div>
+            <div class="server-meta">
+              <span id="serverIpBadge">LAN Connected</span>
+              <span id="serverVersionBadge">v1.0.0</span>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Main Content Area -->
+      <main id="mainContent" class="main-content">
+        
+        <!-- Navigation Path Bar & Refresh -->
+        <div class="nav-toolbar">
+          <div class="nav-toolbar-left">
+            <button id="goUpBtn" class="btn-tool" title="Go to Parent Folder (Backspace / Alt+Up)">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M19 12H5m7-7l-7 7 7 7" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Up</span>
+            </button>
+            <button id="refreshBtn" class="btn-tool" title="Refresh Directory">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Refresh</span>
+            </button>
+          </div>
+
+          <!-- Interactive Breadcrumb Bar -->
+          <div class="breadcrumb-container" id="breadcrumbBar">
+            <ol class="breadcrumb" id="breadcrumbList">
+              <li class="breadcrumb-item"><a href="#" data-path="/">Root</a></li>
+            </ol>
+            <button id="copyPathBtn" class="btn-icon btn-sm" title="Copy Current Path">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <!-- Action Toolbar -->
+        <div class="action-toolbar" id="actionToolbar">
+          <!-- Write Actions Group (Disabled/Hidden in Read-Only) -->
+          <div class="action-group write-action-group">
+            <button id="btnUploadFile" class="btn btn-primary" title="Upload files to this directory">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Upload File</span>
+            </button>
+            <button id="btnUploadFolder" class="btn btn-secondary" title="Upload an entire folder">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <span>Upload Folder</span>
+            </button>
+            <button id="btnNewFolder" class="btn btn-secondary" title="Create a new folder here">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 13h6m-3-3v6m-7 4h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <span>New Folder</span>
+            </button>
+          </div>
+
+          <!-- Secondary / Read Actions Group -->
+          <div class="action-group">
+            <button id="btnDownloadFolderZip" class="btn btn-secondary" title="Download entire folder as a ZIP archive">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Download ZIP</span>
+            </button>
+            <button id="btnSelectAll" class="btn btn-secondary" title="Select / Deselect all items (Ctrl+A)">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <span>Select All</span>
+            </button>
+          </div>
+
+          <!-- Sort Selector -->
+          <div class="action-group sort-group">
+            <label for="sortSelect" class="sort-label">Sort:</label>
+            <select id="sortSelect" class="select-box">
+              <option value="name-asc">Name (A-Z)</option>
+              <option value="name-desc">Name (Z-A)</option>
+              <option value="date-desc">Date (Newest)</option>
+              <option value="date-asc">Date (Oldest)</option>
+              <option value="size-desc">Size (Largest)</option>
+              <option value="size-asc">Size (Smallest)</option>
+              <option value="type-asc">Type (Ext)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Hidden inputs for file/folder upload -->
+        <input type="file" id="fileInput" multiple class="hidden">
+        <input type="file" id="folderInput" webkitdirectory directory multiple class="hidden">
+
+        <!-- Drop Zone Visual Overlay -->
+        <div id="dropZoneOverlay" class="drop-zone-overlay">
+          <div class="drop-zone-card">
+            <div class="drop-icon-wrapper">
+              <svg class="svg-icon drop-icon" viewBox="0 0 24 24"><path d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            </div>
+            <h3 class="drop-title">Drop Files or Folders Here</h3>
+            <p class="drop-subtitle">Release to upload immediately into the current directory</p>
+          </div>
+        </div>
+
+        <!-- Content Area: Table List View vs Grid View -->
+        <div class="view-viewport" id="viewViewport">
+          
+          <!-- Loading State -->
+          <div id="loadingState" class="state-container hidden">
+            <div class="spinner"></div>
+            <p class="state-text">Loading directory contents...</p>
+          </div>
+
+          <!-- Empty State -->
+          <div id="emptyState" class="state-container hidden">
+            <div class="state-icon">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h6a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </div>
+            <h3 class="state-title" id="emptyStateTitle">Folder is Empty</h3>
+            <p class="state-desc" id="emptyStateDesc">There are no files or subdirectories found here.</p>
+            <div class="state-actions write-action-group">
+              <button class="btn btn-primary" onclick="document.getElementById('btnUploadFile').click()">
+                Upload First File
+              </button>
+            </div>
+          </div>
+
+          <!-- Table / List View -->
+          <div id="listViewContainer" class="table-responsive">
+            <table class="file-table" id="fileTable">
+              <thead>
+                <tr>
+                  <th class="col-checkbox">
+                    <input type="checkbox" id="masterCheckbox" title="Select All / Deselect All">
+                  </th>
+                  <th class="col-name sortable" data-sort="name">
+                    <span>Name</span>
+                    <span class="sort-arrow"></span>
+                  </th>
+                  <th class="col-size sortable" data-sort="size">
+                    <span>Size</span>
+                    <span class="sort-arrow"></span>
+                  </th>
+                  <th class="col-date sortable" data-sort="date">
+                    <span>Modified</span>
+                    <span class="sort-arrow"></span>
+                  </th>
+                  <th class="col-type sortable" data-sort="type">
+                    <span>Type</span>
+                    <span class="sort-arrow"></span>
+                  </th>
+                  <th class="col-actions">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="fileTableBody">
+                <!-- Dynamically populated rows -->
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Grid View -->
+          <div id="gridViewContainer" class="grid-container hidden">
+            <!-- Dynamically populated cards -->
+          </div>
+
+        </div>
+
+        <!-- Floating Multi-Selection Actions Bar -->
+        <div id="selectionBar" class="selection-bar hidden">
+          <div class="selection-info">
+            <span class="selection-count" id="selectionCountText">0 items selected</span>
+            <span class="selection-size" id="selectionSizeText"></span>
+          </div>
+          <div class="selection-actions">
+            <button id="btnBatchDownload" class="btn btn-sm btn-primary" title="Download selected files as ZIP">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <span>Download ZIP</span>
+            </button>
+            <button id="btnBatchDelete" class="btn btn-sm btn-danger write-action-group" title="Delete selected items">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <span>Delete</span>
+            </button>
+            <button id="btnClearSelection" class="btn btn-sm btn-secondary" title="Deselect all">
+              <span>Clear</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Status Bar -->
+        <footer class="status-bar">
+          <div class="status-left">
+            <span id="statusItemCount">0 items</span>
+            <span class="status-divider">&bull;</span>
+            <span id="statusFolderSize">0 B</span>
+            <span class="status-divider">&bull;</span>
+            <span id="statusFilteredCount" class="hidden">Filtered</span>
+          </div>
+          <div class="status-right">
+            <span id="statusPermissionBadge" class="status-permission-pill">Read / Write</span>
+          </div>
+        </footer>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- ==================== MODALS & DIALOGS ==================== -->
+
+  <!-- PIN Authentication Modal -->
+  <div id="pinModal" class="modal-overlay hidden">
+    <div class="modal-card modal-pin">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="modal-icon-badge color-amber-bg">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </div>
+          <div>
+            <h3 class="modal-title">Authentication Required</h3>
+            <p class="modal-subtitle">Enter your HRM Web Access PIN to continue</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-body">
+        <form id="pinForm" onsubmit="return false;">
+          <div class="form-group">
+            <label for="pinInput" class="form-label">Access PIN</label>
+            <div class="pin-input-wrapper">
+              <input type="password" id="pinInput" class="form-input pin-input" maxlength="16" placeholder="Enter PIN..." autocomplete="current-password" autofocus>
+              <button type="button" id="pinToggleVisBtn" class="btn-icon pin-vis-btn" title="Toggle visibility">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" stroke="currentColor" stroke-width="2"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" stroke="currentColor" stroke-width="2"/></svg>
+              </button>
+            </div>
+            <div id="pinErrorMsg" class="form-error hidden">Incorrect PIN. Please try again.</div>
+          </div>
+          <!-- Numeric Keypad for fast touch/mouse input -->
+          <div class="pin-keypad">
+            <button type="button" class="btn-key" data-key="1">1</button>
+            <button type="button" class="btn-key" data-key="2">2</button>
+            <button type="button" class="btn-key" data-key="3">3</button>
+            <button type="button" class="btn-key" data-key="4">4</button>
+            <button type="button" class="btn-key" data-key="5">5</button>
+            <button type="button" class="btn-key" data-key="6">6</button>
+            <button type="button" class="btn-key" data-key="7">7</button>
+            <button type="button" class="btn-key" data-key="8">8</button>
+            <button type="button" class="btn-key" data-key="9">9</button>
+            <button type="button" class="btn-key btn-key-action" data-key="clear">C</button>
+            <button type="button" class="btn-key" data-key="0">0</button>
+            <button type="button" class="btn-key btn-key-action" data-key="backspace">&larr;</button>
+          </div>
+          <div class="modal-footer">
+            <button type="submit" id="pinSubmitBtn" class="btn btn-primary btn-block">Unlock Manager</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Upload Progress Modal -->
+  <div id="uploadModal" class="modal-overlay hidden">
+    <div class="modal-card modal-upload">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="modal-icon-badge color-blue-bg">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </div>
+          <div>
+            <h3 class="modal-title" id="uploadModalTitle">Uploading Files...</h3>
+            <p class="modal-subtitle" id="uploadModalSubtitle">Preparing queue...</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-body">
+        <!-- Overall Progress -->
+        <div class="overall-progress-card">
+          <div class="progress-stats">
+            <span id="uploadTotalPercent">0%</span>
+            <span id="uploadTotalSpeed">0 KB/s</span>
+            <span id="uploadTotalEta">ETA: --</span>
+          </div>
+          <div class="progress-bar-container">
+            <div id="uploadProgressBar" class="progress-bar-fill" style="width: 0%;"></div>
+          </div>
+          <div class="progress-detail-text">
+            <span id="uploadProcessedCount">0 / 0 files</span>
+            <span id="uploadProcessedSize">0 B / 0 B</span>
+          </div>
+        </div>
+
+        <!-- Per-File Items Queue -->
+        <div class="upload-file-list" id="uploadFileList">
+          <!-- Populated by JS -->
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnCancelUpload" class="btn btn-danger">Cancel Upload</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- New Folder Modal -->
+  <div id="newFolderModal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">Create New Folder</h3>
+        <button class="btn-icon modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="newFolderForm" onsubmit="return false;">
+          <div class="form-group">
+            <label for="newFolderNameInput" class="form-label">Folder Name</label>
+            <input type="text" id="newFolderNameInput" class="form-input" placeholder="e.g. Work Documents" required autocomplete="off">
+            <div id="newFolderError" class="form-error hidden"></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary modal-close-btn">Cancel</button>
+            <button type="submit" id="btnSubmitNewFolder" class="btn btn-primary">Create Folder</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Rename Modal -->
+  <div id="renameModal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 class="modal-title">Rename Item</h3>
+        <button class="btn-icon modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form id="renameForm" onsubmit="return false;">
+          <div class="form-group">
+            <label for="renameInput" class="form-label">New Name</label>
+            <input type="text" id="renameInput" class="form-input" required autocomplete="off">
+            <div id="renameError" class="form-error hidden"></div>
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary modal-close-btn">Cancel</button>
+            <button type="submit" id="btnSubmitRename" class="btn btn-primary">Rename</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Delete Confirmation Modal -->
+  <div id="deleteModal" class="modal-overlay hidden">
+    <div class="modal-card modal-delete">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="modal-icon-badge color-rose-bg">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </div>
+          <div>
+            <h3 class="modal-title">Delete Confirmation</h3>
+            <p class="modal-subtitle">This action is permanent and cannot be undone.</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-body">
+        <p id="deleteModalMessage" class="delete-msg">Are you sure you want to permanently delete these items?</p>
+        <ul id="deleteItemsList" class="delete-items-list"></ul>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary modal-close-btn">Cancel</button>
+        <button type="button" id="btnConfirmDelete" class="btn btn-danger">Delete Permanently</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- File Properties Modal -->
+  <div id="propertiesModal" class="modal-overlay hidden">
+    <div class="modal-card modal-properties">
+      <div class="modal-header">
+        <h3 class="modal-title">Item Properties</h3>
+        <button class="btn-icon modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="properties-hero">
+          <div class="properties-icon-wrap" id="propIconWrap"></div>
+          <div class="properties-hero-text">
+            <h4 class="prop-hero-name" id="propName">File Name</h4>
+            <span class="prop-hero-type" id="propType">Type</span>
+          </div>
+        </div>
+        <div class="properties-table">
+          <div class="prop-row">
+            <span class="prop-key">Path:</span>
+            <span class="prop-val mono" id="propPath">/</span>
+          </div>
+          <div class="prop-row">
+            <span class="prop-key">Size:</span>
+            <span class="prop-val" id="propSize">0 B</span>
+          </div>
+          <div class="prop-row">
+            <span class="prop-key">MIME Type:</span>
+            <span class="prop-val" id="propMime">unknown</span>
+          </div>
+          <div class="prop-row">
+            <span class="prop-key">Modified:</span>
+            <span class="prop-val" id="propModified">--</span>
+          </div>
+          <div class="prop-row">
+            <span class="prop-key">Direct Link:</span>
+            <div class="prop-val link-row">
+              <input type="text" id="propDirectLink" readonly class="form-input form-input-sm mono">
+              <button id="btnCopyDirectLink" class="btn btn-sm btn-secondary">Copy</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary modal-close-btn">Close</button>
+        <button type="button" id="btnDownloadFromProps" class="btn btn-primary">Download</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Universal File Preview Modal -->
+  <div id="previewModal" class="modal-overlay hidden">
+    <div class="modal-card modal-preview">
+      <!-- Preview Header -->
+      <div class="preview-header">
+        <div class="preview-title-area">
+          <span class="preview-file-icon" id="previewFileIcon"></span>
+          <div class="preview-meta">
+            <h3 class="preview-title" id="previewTitle">Preview</h3>
+            <span class="preview-info" id="previewSubtitle">0 B</span>
+          </div>
+        </div>
+        <div class="preview-controls">
+          <!-- Image Zoom Controls -->
+          <div id="imageZoomControls" class="zoom-controls hidden">
+            <button id="btnZoomOut" class="btn-icon btn-sm" title="Zoom Out (-)">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM8 10h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+            <span id="zoomPercent" class="zoom-percent">100%</span>
+            <button id="btnZoomIn" class="btn-icon btn-sm" title="Zoom In (+)">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0zM10 8v4m-2-2h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+            <button id="btnZoomReset" class="btn-icon btn-sm" title="Reset Zoom">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+          </div>
+
+          <!-- Markdown View / Raw Toggle -->
+          <button id="btnToggleMdRaw" class="btn btn-sm btn-secondary hidden" title="Toggle Rendered Preview / Raw Source">
+            Source
+          </button>
+
+          <!-- Copy Text Button for Code / Text -->
+          <button id="btnCopyTextContent" class="btn btn-sm btn-secondary hidden" title="Copy Content">
+            Copy
+          </button>
+
+          <!-- Download Action -->
+          <button id="btnPreviewDownload" class="btn btn-sm btn-primary" title="Download File">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            <span>Download</span>
+          </button>
+
+          <!-- Close Modal -->
+          <button class="btn-icon modal-close-btn" title="Close Preview (Esc)">&times;</button>
+        </div>
+      </div>
+
+      <!-- Preview Body Container -->
+      <div class="preview-body" id="previewBody">
+        <!-- Rendered dynamically (Image, Video, Audio, Text/Code, Markdown, PDF, or Fallback) -->
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== CLIPBOARD & ACTIVITY MODALS ==================== -->
+
+  <!-- Clipboard Sharing & History Modal -->
+  <div id="clipboardModal" class="modal-overlay hidden">
+    <div class="modal-card modal-clipboard">
+      <!-- Modal Header -->
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="modal-icon-badge color-blue-bg">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div>
+            <div class="modal-title-row">
+              <h3 class="modal-title">Shared Clipboard</h3>
+              <div class="live-sync-indicator" title="Auto-polling device clipboard every 4 seconds">
+                <span class="live-sync-dot"></span>
+                <span class="live-sync-text">Live Sync (4s)</span>
+              </div>
+            </div>
+            <p class="modal-subtitle">Instant bi-directional sharing between Android phone and web browser</p>
+          </div>
+        </div>
+        <button class="btn-icon modal-close-btn" title="Close (Esc)">&times;</button>
+      </div>
+
+      <!-- Modal Body (Two Column Responsive Layout) -->
+      <div class="modal-body clipboard-modal-body">
+        <div class="clipboard-layout">
+          
+          <!-- Left Column: Share Composer -->
+          <div class="clipboard-composer-section">
+            <div class="clipboard-card" id="clipComposerCard">
+              <div class="card-section-header">
+                <span class="card-section-title">Compose &amp; Share</span>
+                <span id="clipSizeCounter" class="clip-size-counter">0 chars • 0 B</span>
+              </div>
+
+              <!-- Spacious Text Area with Drag & Drop Visual Notice -->
+              <div class="clip-textarea-wrapper">
+                <textarea id="clipTextInput" class="clip-textarea" rows="6" placeholder="Type or paste text/URL here, or press Ctrl+V to paste an image or drop files..."></textarea>
+                <div id="clipDropNotice" class="clip-drop-notice">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  <span>Drop image or file here to share</span>
+                </div>
+              </div>
+
+              <!-- Attached Media Preview (Image or File) -->
+              <div id="clipMediaPreview" class="clip-media-preview hidden">
+                <div class="clip-media-thumb-wrap">
+                  <img id="clipImageThumb" src="" alt="Thumbnail preview" class="clip-media-thumb">
+                  <div id="clipMediaIcon" class="clip-media-icon-fallback hidden">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M7 21h10a2 2 0 002-2V9l-5-5H7a2 2 0 00-2 2v13a2 2 0 002 2z" stroke="currentColor" stroke-width="2"/><path d="M14 4v5h5" stroke="currentColor" stroke-width="2"/></svg>
+                  </div>
+                </div>
+                <div class="clip-media-meta">
+                  <span id="clipMediaFileName" class="clip-media-name">pasted_image.png</span>
+                  <div class="clip-media-badges">
+                    <span id="clipMediaTypeBadge" class="badge-clip-type badge-clip-image">IMAGE</span>
+                    <span id="clipMediaSizeBadge" class="badge-clip-size">0 KB</span>
+                    <span id="clipMediaDimBadge" class="badge-clip-dim"></span>
+                  </div>
+                </div>
+                <button type="button" id="clipMediaRemoveBtn" class="btn-icon btn-sm btn-remove-media" title="Remove attached media">
+                  &times;
+                </button>
+              </div>
+
+              <!-- Large Clip Alert banner inside composer if >500KB -->
+              <div id="clipLargeWarning" class="clip-large-warning hidden">
+                <svg class="svg-icon warning-icon" viewBox="0 0 24 24"><path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Large clip detected (> 500 KB). Large clip confirmation will be shown when sending.</span>
+              </div>
+
+              <!-- Composer Actions Toolbar -->
+              <div class="clipboard-actions-bar">
+                <div class="clipboard-actions-left">
+                  <button type="button" id="btnClipPasteSys" class="btn btn-secondary btn-sm" title="Paste text from your computer's clipboard">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                    <span>Paste Clipboard</span>
+                  </button>
+                  <button type="button" id="btnClipCopyLatest" class="btn btn-secondary btn-sm" title="Copy latest device clip directly to your computer clipboard">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+                    <span>Copy Latest from Device</span>
+                  </button>
+                  <button type="button" id="btnClipClear" class="btn btn-secondary btn-sm" title="Clear current draft">
+                    <span>Clear</span>
+                  </button>
+                </div>
+                <div class="clipboard-actions-right">
+                  <button type="button" id="btnClipSend" class="btn btn-primary" title="Send to phone clipboard">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                    <span>Send to Device</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column: Synced Clipboard History -->
+          <div class="clipboard-history-section">
+            <div class="history-controls-card">
+              <div class="history-header-top">
+                <div class="history-title-wrap">
+                  <span class="card-section-title">Synced History</span>
+                  <span id="clipHistoryCountPill" class="history-count-pill">0 items</span>
+                </div>
+                <div class="history-header-actions">
+                  <button type="button" id="btnClipRefresh" class="btn-icon btn-sm" title="Refresh history from device">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                  </button>
+                  <button type="button" id="btnClipClearAll" class="btn btn-sm btn-danger-soft write-action-group" title="Clear all history">
+                    <svg class="svg-icon" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                    <span>Clear All</span>
+                  </button>
+                </div>
+              </div>
+
+              <!-- Search and Type Filter Pills -->
+              <div class="history-filter-bar">
+                <div class="clip-search-box">
+                  <svg class="svg-icon search-icon-sm" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke="currentColor" stroke-width="2"/></svg>
+                  <input type="text" id="clipHistorySearch" placeholder="Filter history items..." class="form-input form-input-sm clip-filter-input">
+                </div>
+                <div class="clip-type-pills" id="clipTypeFilters">
+                  <button type="button" class="clip-type-pill active" data-type="all">All</button>
+                  <button type="button" class="clip-type-pill" data-type="TEXT">Text</button>
+                  <button type="button" class="clip-type-pill" data-type="URL">URL</button>
+                  <button type="button" class="clip-type-pill" data-type="IMAGE">Image</button>
+                  <button type="button" class="clip-type-pill" data-type="FILE">File</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- History Items Scrollable List -->
+            <div id="clipHistoryList" class="clip-history-list">
+              <!-- Populated dynamically via JS -->
+            </div>
+
+            <!-- Empty State for History -->
+            <div id="clipHistoryEmpty" class="clip-empty-state hidden">
+              <div class="clip-empty-icon">
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" stroke="currentColor" stroke-width="1.8"/></svg>
+              </div>
+              <h4 class="clip-empty-title">No Shared Clips Yet</h4>
+              <p class="clip-empty-desc">Copy anything on your Android phone or use the composer to share clips here.</p>
+            </div>
+
+          </div>
+
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Large Clip Confirmation Modal -->
+  <div id="largeClipModal" class="modal-overlay modal-overlay-top hidden">
+    <div class="modal-card modal-large-clip">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="modal-icon-badge color-amber-bg">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div>
+            <h3 class="modal-title">Large Clip Detected</h3>
+            <p class="modal-subtitle">Item exceeds shared clipboard threshold (500 KB)</p>
+          </div>
+        </div>
+        <button class="btn-icon modal-close-btn" title="Cancel">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="large-clip-alert-box">
+          <p class="large-clip-msg">
+            Large Clip Detected (size: <strong id="largeClipSize" class="large-clip-size-text">0 MB</strong>).
+          </p>
+          <p class="large-clip-detail">
+            Large clipboard items may consume more bandwidth and device memory. Do you want to share this large clip to the device?
+          </p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnCancelLargeClip" class="btn btn-secondary">Cancel</button>
+        <button type="button" id="btnConfirmLargeClip" class="btn btn-primary">Confirm Share</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Activity / Action History Modal -->
+  <div id="activityModal" class="modal-overlay hidden">
+    <div class="modal-card modal-activity">
+      <div class="modal-header">
+        <div class="modal-title-group">
+          <div class="modal-icon-badge color-purple-bg">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </div>
+          <div>
+            <h3 class="modal-title">Activity History</h3>
+            <p class="modal-subtitle">Recent actions and operations logged by HRM File Manager</p>
+          </div>
+        </div>
+        <button class="btn-icon modal-close-btn" title="Close (Esc)">&times;</button>
+      </div>
+      <div class="modal-body activity-modal-body">
+        <div class="activity-toolbar">
+          <div class="activity-filter-pills" id="activityFilterPills">
+            <button type="button" class="act-pill active" data-type="all">All</button>
+            <button type="button" class="act-pill" data-type="UPLOAD">Uploads</button>
+            <button type="button" class="act-pill" data-type="DOWNLOAD">Downloads</button>
+            <button type="button" class="act-pill" data-type="DELETE">Deletes</button>
+            <button type="button" class="act-pill" data-type="CLIPBOARD_SYNC">Clipboard</button>
+            <button type="button" class="act-pill" data-type="OTHER">Other</button>
+          </div>
+          <div class="activity-actions">
+            <button type="button" id="btnActivityRefresh" class="btn btn-secondary btn-sm" title="Refresh Activity Logs">
+              <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>Refresh</span>
+            </button>
+            <button type="button" id="btnActivityClear" class="btn btn-sm btn-danger-soft write-action-group" title="Clear Log History">
+              <span>Clear Logs</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="activityList" class="activity-list">
+          <!-- Populated by JS -->
+        </div>
+
+        <div id="activityEmpty" class="state-container hidden">
+          <div class="state-icon">
+            <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </div>
+          <h4 class="state-title">No Activity Records</h4>
+          <p class="state-desc">Recent uploads, downloads, deletes, and clipboard events will appear here.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Notifications Container -->
+  <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+  <!-- Application Script -->
+  <script src="app.js"></script>
+</body>
+</html>

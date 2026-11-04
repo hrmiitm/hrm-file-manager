@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">HRM File Manager</string>
+    <string name="app_tagline">Your files. Your network. Your way.</string>
+    <string name="quick_share">Quick Share</string>
+    <string name="web_manager">Web Manager</string>
+    <string name="read_only">Read-Only</string>
+    <string name="full_access">Full Access</string>
+    <string name="storage_internal">Internal Storage</string>
+    <string name="storage_sd">SD Card</string>
+    <string name="recycle_bin">Recycle Bin</string>
+    <string name="analytics">Analytics</string>
+    <string name="app_manager">App Manager</string>
+    <string name="settings">Settings</string>
+</resources>
+
