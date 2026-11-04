@@ -1,7 +1,12 @@
 package com.hrm.filemanager.server
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.webkit.MimeTypeMap
+import android.widget.Toast
 import com.hrm.filemanager.HrmApplication
 import com.hrm.filemanager.data.model.ClipboardItem
 import com.hrm.filemanager.data.model.ClipboardType
@@ -26,13 +31,13 @@ import java.util.zip.ZipOutputStream
 import kotlin.concurrent.thread
 
 class HrmHttpServer(
-    private val context: Context,
+    private val context: Context? = null,
     val config: ShareConfig,
     private val onActivityEvent: ((String) -> Unit)? = null
 ) : NanoHTTPD("0.0.0.0", config.port) {
 
     private val sessionTokens = mutableSetOf<String>()
-    private val rootCanonicalDir: File = File(config.rootPath).canonicalFile
+    val rootCanonicalDir: File = File(config.rootPath).canonicalFile
     private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
 
     var totalDownloads = 0
@@ -56,7 +61,7 @@ class HrmHttpServer(
         }
 
         // Check authentication if PIN is set
-        if (!config.pin.isNullOrEmpty() && uri != "/api/auth" && uri != "/auth" && !isTokenValid(session)) {
+        if (!config.pin.isNullOrEmpty() && uri != "/api/info" && uri != "/api/auth" && uri != "/auth" && !isTokenValid(session)) {
             if (uri.startsWith("/api/")) {
                 val json = JSONObject().apply {
                     put("error", "Unauthorized")
@@ -104,8 +109,16 @@ class HrmHttpServer(
         val authHeader = session.headers["authorization"] ?: session.headers["Authorization"]
         if (authHeader != null && authHeader.startsWith("Bearer ")) {
             val token = authHeader.substring(7).trim()
-            if (sessionTokens.contains(token)) return true
+            if (sessionTokens.contains(token) || token == config.pin) return true
         }
+
+        // Check X-PIN header
+        val xPin = session.headers["x-pin"] ?: session.headers["X-PIN"]
+        if (xPin != null && xPin == config.pin) return true
+
+        // Check query param pin
+        val pinParam = session.parameters["pin"]?.firstOrNull()
+        if (pinParam != null && pinParam == config.pin) return true
 
         // Check Cookie header
         val cookies = session.headers["cookie"] ?: session.headers["Cookie"]
@@ -186,14 +199,15 @@ class HrmHttpServer(
     }
 
     private fun serveAsset(assetFilePath: String): Response {
+        val ctx = context ?: return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Context not available")
         return try {
-            val inputStream: InputStream = context.assets.open(assetFilePath)
+            val inputStream: InputStream = ctx.assets.open(assetFilePath)
             val mimeType = getMimeType(assetFilePath)
             newChunkedResponse(Response.Status.OK, mimeType, inputStream)
         } catch (e: Exception) {
             // If asset not found and not an API call, fallback to index.html (SPA routing)
             try {
-                val inputStream: InputStream = context.assets.open("webapp/index.html")
+                val inputStream: InputStream = ctx.assets.open("webapp/index.html")
                 newChunkedResponse(Response.Status.OK, "text/html; charset=UTF-8", inputStream)
             } catch (fallbackEx: Exception) {
                 newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "Asset not found: $assetFilePath")
@@ -202,13 +216,35 @@ class HrmHttpServer(
     }
 
     private fun handleApiInfo(): Response {
+        val totalSpace = rootCanonicalDir.totalSpace
+        val freeSpace = rootCanonicalDir.freeSpace
+        val usedSpace = (totalSpace - freeSpace).coerceAtLeast(0L)
+
+        val storageObj = JSONObject().apply {
+            put("total", totalSpace)
+            put("free", freeSpace)
+            put("used", usedSpace)
+        }
+
+        val deviceModel = try {
+            android.os.Build.MODEL ?: "Android Device"
+        } catch (_: Throwable) {
+            "Android Device"
+        }
+
+        val isRo = config.accessMode == AccessMode.READ_ONLY
         val json = JSONObject().apply {
             put("appName", "HRM File Manager")
             put("version", "1.0.0")
+            put("rootPath", rootCanonicalDir.absolutePath)
+            put("currentPath", rootCanonicalDir.absolutePath)
+            put("deviceName", deviceModel)
             put("mode", config.mode.name)
             put("accessMode", config.accessMode.name)
-            put("rootPath", config.rootPath)
-            put("isReadOnly", config.accessMode == AccessMode.READ_ONLY)
+            put("isReadOnly", isRo)
+            put("readOnly", isRo)
+            put("canWrite", !isRo)
+            put("storage", storageObj)
             put("pinRequired", !config.pin.isNullOrEmpty())
             put("totalDownloads", totalDownloads)
             put("totalUploads", totalUploads)
@@ -224,32 +260,42 @@ class HrmHttpServer(
             return newFixedLengthResponse(Response.Status.NOT_FOUND, "application/json", "{\"error\":\"Path not found\"}")
         }
 
+        val isTargetRoot = targetFile.canonicalPath == rootCanonicalDir.canonicalPath
+        val parentPath = if (isTargetRoot) null else targetFile.parentFile?.takeIf { isInsideRoot(it) }?.absolutePath
+        val isRo = config.accessMode == AccessMode.READ_ONLY
+
         val items = JSONArray()
         if (targetFile.isDirectory) {
             val files = targetFile.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
             for (file in files) {
+                val isDir = file.isDirectory
                 val obj = JSONObject().apply {
                     put("name", file.name)
-                    put("path", getRelativePath(file))
-                    put("isDirectory", file.isDirectory)
-                    put("size", if (file.isDirectory) 0L else file.length())
+                    put("path", file.absolutePath)
+                    put("relativePath", getRelativePath(file))
+                    put("isDirectory", isDir)
+                    put("size", if (isDir) 0L else file.length())
                     put("modified", file.lastModified())
-                    put("mime", if (file.isDirectory) null else getMimeType(file.name))
+                    put("mime", if (isDir) JSONObject.NULL else getMimeType(file.name))
                     put("ext", file.extension.lowercase())
-                    if (file.isDirectory) {
-                        put("itemCount", file.list()?.size ?: 0)
-                    }
+                    put("itemCount", if (isDir) (file.list()?.size ?: 0) else 0)
                 }
                 items.put(obj)
             }
         }
 
         val result = JSONObject().apply {
-            put("path", getRelativePath(targetFile))
+            put("path", targetFile.absolutePath)
             put("absolutePath", targetFile.absolutePath)
-            put("isRoot", targetFile == rootCanonicalDir)
+            put("relativePath", getRelativePath(targetFile))
+            put("parent", parentPath ?: JSONObject.NULL)
+            put("isRoot", isTargetRoot)
             put("accessMode", config.accessMode.name)
+            put("isReadOnly", isRo)
+            put("readOnly", isRo)
+            put("canWrite", !isRo)
             put("items", items)
+            put("files", items)
         }
         return newFixedLengthResponse(Response.Status.OK, "application/json", result.toString())
     }
@@ -312,7 +358,62 @@ class HrmHttpServer(
     }
 
     private fun handleApiZip(session: IHTTPSession): Response {
+        val pathsParam = session.parameters["paths"]?.firstOrNull()
         val reqPath = session.parameters["path"]?.firstOrNull() ?: ""
+
+        if (!pathsParam.isNullOrEmpty()) {
+            val fileList = mutableListOf<File>()
+            try {
+                val jsonArr = JSONArray(pathsParam)
+                for (i in 0 until jsonArr.length()) {
+                    resolveSafeFile(jsonArr.getString(i))?.let { if (it.exists()) fileList.add(it) }
+                }
+            } catch (_: Exception) {
+                pathsParam.split(",").map { it.trim() }.forEach { p ->
+                    resolveSafeFile(p)?.let { if (it.exists()) fileList.add(it) }
+                }
+            }
+
+            if (fileList.isEmpty()) {
+                return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain", "No valid files specified")
+            }
+
+            val zipName = "selection_${System.currentTimeMillis()}.zip"
+            val pipedIn = PipedInputStream()
+            val pipedOut = PipedOutputStream(pipedIn)
+
+            thread(name = "ZipSelectionStreamer") {
+                try {
+                    ZipOutputStream(pipedOut).use { zos ->
+                        val buffer = ByteArray(8192)
+                        for (file in fileList) {
+                            if (file.isDirectory) {
+                                zipDirectory(file.parentFile ?: file, file, zos)
+                            } else {
+                                val entry = ZipEntry(file.name)
+                                zos.putNextEntry(entry)
+                                FileInputStream(file).use { fis ->
+                                    var len: Int
+                                    while (fis.read(buffer).also { len = it } > 0) {
+                                        zos.write(buffer, 0, len)
+                                    }
+                                }
+                                zos.closeEntry()
+                            }
+                        }
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+            }
+
+            totalDownloads++
+            onActivityEvent?.invoke("Downloaded ZIP: $zipName")
+            val response = newChunkedResponse(Response.Status.OK, "application/zip", pipedIn)
+            response.addHeader("Content-Disposition", "attachment; filename=\"$zipName\"")
+            return response
+        }
+
         val dir = resolveSafeFile(reqPath) ?: return forbiddenResponse("Path forbidden")
         if (!dir.exists() || !dir.isDirectory) {
             return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain", "Path is not a directory")
@@ -382,10 +483,17 @@ class HrmHttpServer(
         for ((paramName, tempFilePath) in filesMap) {
             if (paramName.startsWith("file") || paramName == "upload") {
                 val originalFileName = session.parameters[paramName]?.firstOrNull() ?: "uploaded_${System.currentTimeMillis()}"
-                val safeName = File(originalFileName).name
-                val destFile = File(targetDir, safeName)
+                val cleanRel = originalFileName.replace('\\', '/').trimStart('/')
+                val destCandidate = File(targetDir, cleanRel).canonicalFile
+                val destFile = if (isInsideRoot(destCandidate) && (destCandidate.canonicalPath.startsWith(targetDir.canonicalPath + File.separator) || destCandidate.parentFile?.canonicalPath == targetDir.canonicalPath)) {
+                    destCandidate
+                } else {
+                    File(targetDir, File(originalFileName).name)
+                }
+
                 val tempFile = File(tempFilePath)
                 if (tempFile.exists()) {
+                    destFile.parentFile?.mkdirs()
                     tempFile.copyTo(destFile, overwrite = true)
                     tempFile.delete()
                     count++
@@ -414,30 +522,80 @@ class HrmHttpServer(
         }
 
         val body = mutableMapOf<String, String>()
-        session.parseBody(body)
-        val postData = body["postData"] ?: ""
+        var postData = ""
+        try {
+            session.parseBody(body)
+            postData = body["postData"] ?: ""
+        } catch (_: Exception) {}
+
         var targetPath = ""
+        var parentPath = ""
         var folderName = ""
 
         try {
-            val json = JSONObject(postData)
-            targetPath = json.optString("path", "")
-            folderName = json.optString("name", "").trim()
+            if (postData.isNotEmpty()) {
+                val json = JSONObject(postData)
+                targetPath = json.optString("path", "")
+                parentPath = json.optString("parent", "")
+                folderName = json.optString("name", "").trim()
+            }
         } catch (_: Exception) {}
 
-        if (folderName.isEmpty()) {
-            folderName = session.parameters["name"]?.firstOrNull() ?: ""
+        if (targetPath.isEmpty()) {
             targetPath = session.parameters["path"]?.firstOrNull() ?: ""
         }
+        if (parentPath.isEmpty()) {
+            parentPath = session.parameters["parent"]?.firstOrNull() ?: ""
+        }
+        if (folderName.isEmpty()) {
+            folderName = session.parameters["name"]?.firstOrNull() ?: ""
+        }
 
-        val parentDir = resolveSafeFile(targetPath) ?: return forbiddenResponse("Path forbidden")
-        val cleanName = File(folderName).name
-        val newFolder = File(parentDir, cleanName)
+        val newFolder: File = when {
+            folderName.isNotEmpty() && parentPath.isNotEmpty() -> {
+                val parentDir = resolveSafeFile(parentPath) ?: return forbiddenResponse("Path forbidden")
+                File(parentDir, File(folderName).name).canonicalFile
+            }
+            folderName.isNotEmpty() && targetPath.isNotEmpty() -> {
+                val resolvedTarget = resolveSafeFile(targetPath) ?: return forbiddenResponse("Path forbidden")
+                if (resolvedTarget.exists() && resolvedTarget.isDirectory && resolvedTarget.name != folderName) {
+                    File(resolvedTarget, File(folderName).name).canonicalFile
+                } else {
+                    val p = resolvedTarget.parentFile?.takeIf { isInsideRoot(it) } ?: rootCanonicalDir
+                    File(p, File(folderName).name).canonicalFile
+                }
+            }
+            folderName.isNotEmpty() -> {
+                File(rootCanonicalDir, File(folderName).name).canonicalFile
+            }
+            targetPath.isNotEmpty() -> {
+                resolveSafeFile(targetPath)?.canonicalFile ?: return forbiddenResponse("Path forbidden")
+            }
+            else -> {
+                return newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json", "{\"error\":\"Missing directory name or path\"}")
+            }
+        }
 
-        val created = newFolder.mkdirs()
-        onActivityEvent?.invoke("Created folder: $cleanName")
+        if (!isInsideRoot(newFolder)) {
+            return forbiddenResponse("Path forbidden")
+        }
+        if (newFolder.canonicalPath == rootCanonicalDir.canonicalPath) {
+            return forbiddenResponse("Cannot recreate root shared directory")
+        }
 
-        val res = JSONObject().put("success", created)
+        val created = if (newFolder.exists()) true else newFolder.mkdirs()
+        onActivityEvent?.invoke("Created folder: ${newFolder.name}")
+        try {
+            runBlocking {
+                HrmApplication.actionLogRepository.logAction("MKDIR", "Created folder ${newFolder.name}", newFolder.path, created)
+            }
+        } catch (_: Exception) {}
+
+        val res = JSONObject().apply {
+            put("success", created)
+            put("path", newFolder.absolutePath)
+            put("name", newFolder.name)
+        }
         return newFixedLengthResponse(Response.Status.OK, "application/json", res.toString())
     }
 
@@ -447,25 +605,72 @@ class HrmHttpServer(
         }
 
         val body = mutableMapOf<String, String>()
-        session.parseBody(body)
-        val postData = body["postData"] ?: ""
-        var sourcePath = ""
-        var newName = ""
-
+        var postData = ""
         try {
-            val json = JSONObject(postData)
-            sourcePath = json.optString("path", "")
-            newName = json.optString("newName", "").trim()
+            session.parseBody(body)
+            postData = body["postData"] ?: ""
         } catch (_: Exception) {}
 
+        var sourcePath = ""
+        var newName = ""
+        var targetPath = ""
+
+        try {
+            if (postData.isNotEmpty()) {
+                val json = JSONObject(postData)
+                sourcePath = json.optString("path", "").ifEmpty { json.optString("from", "") }
+                newName = json.optString("newName", "").trim()
+                targetPath = json.optString("newPath", "").ifEmpty { json.optString("to", "") }
+            }
+        } catch (_: Exception) {}
+
+        if (sourcePath.isEmpty()) {
+            sourcePath = session.parameters["path"]?.firstOrNull() ?: session.parameters["from"]?.firstOrNull() ?: ""
+        }
+        if (newName.isEmpty()) {
+            newName = session.parameters["newName"]?.firstOrNull() ?: ""
+        }
+        if (targetPath.isEmpty()) {
+            targetPath = session.parameters["newPath"]?.firstOrNull() ?: session.parameters["to"]?.firstOrNull() ?: ""
+        }
+
         val sourceFile = resolveSafeFile(sourcePath) ?: return forbiddenResponse("Path forbidden")
-        val cleanName = File(newName).name
-        val destFile = File(sourceFile.parentFile, cleanName)
+        if (!sourceFile.exists()) {
+            return newFixedLengthResponse(Response.Status.NOT_FOUND, "application/json", "{\"error\":\"Source file not found\"}")
+        }
+        if (sourceFile.canonicalPath == rootCanonicalDir.canonicalPath) {
+            return forbiddenResponse("Cannot rename root shared directory")
+        }
+
+        val destFile = if (newName.isNotEmpty()) {
+            val cleanName = File(newName).name
+            File(sourceFile.parentFile, cleanName).canonicalFile
+        } else if (targetPath.isNotEmpty()) {
+            resolveSafeFile(targetPath)?.canonicalFile ?: return forbiddenResponse("Destination path forbidden")
+        } else {
+            return newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json", "{\"error\":\"Missing new name or destination path\"}")
+        }
+
+        if (!isInsideRoot(destFile)) {
+            return forbiddenResponse("Destination path forbidden")
+        }
+        if (destFile.canonicalPath == rootCanonicalDir.canonicalPath) {
+            return forbiddenResponse("Cannot rename to root shared directory")
+        }
 
         val success = sourceFile.renameTo(destFile)
-        onActivityEvent?.invoke("Renamed ${sourceFile.name} -> $cleanName")
+        onActivityEvent?.invoke("Renamed ${sourceFile.name} -> ${destFile.name}")
+        try {
+            runBlocking {
+                HrmApplication.actionLogRepository.logAction("RENAME", "Renamed ${sourceFile.name} -> ${destFile.name}", destFile.path, success)
+            }
+        } catch (_: Exception) {}
 
-        val res = JSONObject().put("success", success)
+        val res = JSONObject().apply {
+            put("success", success)
+            put("path", destFile.absolutePath)
+            put("name", destFile.name)
+        }
         return newFixedLengthResponse(Response.Status.OK, "application/json", res.toString())
     }
 
@@ -474,21 +679,70 @@ class HrmHttpServer(
             return forbiddenResponse("Server is in Read-Only mode")
         }
 
-        val reqPath = session.parameters["path"]?.firstOrNull() ?: ""
-        val file = resolveSafeFile(reqPath) ?: return forbiddenResponse("Path forbidden")
-        if (file == rootCanonicalDir) {
-            return forbiddenResponse("Cannot delete root shared directory")
-        }
+        val targetPaths = mutableListOf<String>()
+        session.parameters["path"]?.firstOrNull()?.let { targetPaths.add(it) }
+        session.parameters["paths"]?.forEach { targetPaths.add(it) }
 
-        val deleted = file.deleteRecursively()
-        onActivityEvent?.invoke("Deleted: ${file.name}")
+        val body = mutableMapOf<String, String>()
         try {
-            runBlocking {
-                HrmApplication.actionLogRepository.logAction("DELETE", "Deleted ${file.name}", file.path, deleted)
+            session.parseBody(body)
+            val postData = body["postData"] ?: ""
+            if (postData.isNotEmpty()) {
+                val json = JSONObject(postData)
+                if (json.has("path")) {
+                    val p = json.optString("path", "")
+                    if (p.isNotEmpty() && !targetPaths.contains(p)) targetPaths.add(p)
+                }
+                if (json.has("paths")) {
+                    val arr = json.getJSONArray("paths")
+                    for (i in 0 until arr.length()) {
+                        val p = arr.optString(i, "")
+                        if (p.isNotEmpty() && !targetPaths.contains(p)) targetPaths.add(p)
+                    }
+                }
             }
         } catch (_: Exception) {}
 
-        val res = JSONObject().put("success", deleted)
+        if (targetPaths.isEmpty()) {
+            return newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json", "{\"error\":\"Missing path parameter\"}")
+        }
+
+        var deletedCount = 0
+        var allSuccess = true
+
+        for (reqPath in targetPaths) {
+            val file = resolveSafeFile(reqPath) ?: return forbiddenResponse("Path forbidden")
+            if (file.canonicalPath == rootCanonicalDir.canonicalPath) {
+                return forbiddenResponse("Cannot delete root shared directory")
+            }
+            if (!file.exists()) {
+                continue
+            }
+            val fileName = file.name
+            val filePath = file.path
+            val deleted = file.deleteRecursively()
+            if (deleted) {
+                deletedCount++
+                onActivityEvent?.invoke("Deleted: $fileName")
+                try {
+                    runBlocking {
+                        HrmApplication.actionLogRepository.logAction("DELETE", "Deleted $fileName", filePath, true)
+                    }
+                } catch (_: Exception) {}
+            } else {
+                allSuccess = false
+                try {
+                    runBlocking {
+                        HrmApplication.actionLogRepository.logAction("DELETE", "Failed to delete $fileName", filePath, false)
+                    }
+                } catch (_: Exception) {}
+            }
+        }
+
+        val res = JSONObject().apply {
+            put("success", allSuccess && (deletedCount > 0 || targetPaths.all { resolveSafeFile(it)?.exists() == false }))
+            put("deletedCount", deletedCount)
+        }
         return newFixedLengthResponse(Response.Status.OK, "application/json", res.toString())
     }
 
@@ -566,6 +820,17 @@ class HrmHttpServer(
             }
         } catch (e: Exception) {
             e.printStackTrace()
+        }
+
+        context?.let { ctx ->
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    val clip = ClipData.newPlainText("HRM Web Clip", item.content)
+                    cm?.setPrimaryClip(clip)
+                    Toast.makeText(ctx, "Copied from Web: ${item.content.take(30)}...", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {}
+            }
         }
 
         val res = JSONObject().apply {
@@ -675,7 +940,7 @@ class HrmHttpServer(
     }
 
     private fun renderQuickShareHtml(dir: File): Response {
-        val isRoot = dir == rootCanonicalDir
+        val isRoot = dir.canonicalPath == rootCanonicalDir.canonicalPath
         val relPath = getRelativePath(dir)
         val files = dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
         val isFullAccess = config.accessMode == AccessMode.FULL_ACCESS
@@ -733,7 +998,7 @@ class HrmHttpServer(
                         </span>
                     </header>
                     <div class="breadcrumb">
-                        📁 <a href="/">Root</a> ${if (relPath.isNotEmpty()) "/ $relPath" else ""}
+                        📁 <a href="/">Root</a> ${if (relPath != "/") "/ ${relPath.trimStart('/')}" else ""}
                     </div>
         """.trimIndent())
 
@@ -764,8 +1029,9 @@ class HrmHttpServer(
         """.trimIndent())
 
         if (!isRoot) {
-            val parentRel = getRelativePath(dir.parentFile ?: rootCanonicalDir)
-            val parentHref = if (parentRel.isEmpty()) "/" else "/?dir=${java.net.URLEncoder.encode(parentRel, "UTF-8")}"
+            val parentFile = dir.parentFile?.takeIf { isInsideRoot(it) } ?: rootCanonicalDir
+            val parentRel = getRelativePath(parentFile)
+            val parentHref = if (parentRel == "/") "/" else "/?dir=${java.net.URLEncoder.encode(parentRel, "UTF-8")}"
             sb.append("""
                 <tr>
                     <td colspan="4"><a class="file-link" href="$parentHref">📁 <strong>.. (Parent Directory)</strong></a></td>
@@ -779,7 +1045,7 @@ class HrmHttpServer(
             val icon = if (isDir) "📁" else getFileEmoji(file.name)
             val sizeStr = if (isDir) "—" else formatFileSize(file.length())
             val dateStr = dateFormat.format(Date(file.lastModified()))
-            val href = if (isDir) "/?dir=${java.net.URLEncoder.encode(fileRel, "UTF-8")}" else "/${java.net.URLEncoder.encode(fileRel, "UTF-8")}"
+            val href = if (isDir) "/?dir=${java.net.URLEncoder.encode(fileRel, "UTF-8")}" else "/${java.net.URLEncoder.encode(fileRel.trimStart('/'), "UTF-8")}"
 
             sb.append("""
                 <tr>
@@ -837,17 +1103,62 @@ class HrmHttpServer(
         return newFixedLengthResponse(Response.Status.OK, "text/html; charset=UTF-8", html)
     }
 
-    private fun resolveSafeFile(relPath: String): File? {
-        val cleanRel = relPath.removePrefix("/").replace("\\", "/")
-        val resolved = File(rootCanonicalDir, cleanRel).canonicalFile
-        return if (resolved.startsWith(rootCanonicalDir)) resolved else null
+    internal fun isInsideRoot(file: File): Boolean {
+        return try {
+            val rootPath = rootCanonicalDir.canonicalPath
+            val filePath = file.canonicalPath
+            filePath == rootPath || filePath.startsWith(if (rootPath == "/") "/" else rootPath + File.separator)
+        } catch (_: Exception) {
+            false
+        }
     }
 
-    private fun getRelativePath(file: File): String {
-        return try {
-            file.canonicalFile.relativeTo(rootCanonicalDir).path.replace("\\", "/")
+    internal fun resolveSafeFile(rawPath: String?): File? {
+        if (rawPath.isNullOrBlank() || rawPath == "/" || rawPath == ".") {
+            return rootCanonicalDir
+        }
+
+        val decoded = try {
+            URLDecoder.decode(rawPath, "UTF-8")
         } catch (_: Exception) {
-            ""
+            rawPath
+        }.trim()
+
+        if (decoded.isEmpty() || decoded == "/" || decoded == ".") {
+            return rootCanonicalDir
+        }
+
+        try {
+            val directFile = File(decoded).canonicalFile
+            if (isInsideRoot(directFile)) {
+                return directFile
+            }
+            if (directFile.isAbsolute && directFile.exists()) {
+                return null
+            }
+        } catch (_: Exception) {}
+
+        try {
+            val cleanRel = decoded.trimStart('/', '\\')
+            val relativeFile = File(rootCanonicalDir, cleanRel).canonicalFile
+            if (isInsideRoot(relativeFile)) {
+                return relativeFile
+            }
+        } catch (_: Exception) {}
+
+        return null
+    }
+
+    internal fun getRelativePath(file: File): String {
+        return try {
+            val canonical = file.canonicalFile
+            if (canonical.canonicalPath == rootCanonicalDir.canonicalPath) {
+                return "/"
+            }
+            val rel = canonical.relativeTo(rootCanonicalDir).path.replace('\\', '/').trimStart('/')
+            if (rel.isEmpty() || rel == ".") "/" else "/$rel"
+        } catch (_: Exception) {
+            "/"
         }
     }
 
@@ -858,13 +1169,23 @@ class HrmHttpServer(
 
     private fun getMimeType(fileName: String): String {
         val ext = fileName.substringAfterLast('.', "").lowercase()
-        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
-            ?: when (ext) {
+        return try {
+            MimeTypeMap.getSingleton()?.getMimeTypeFromExtension(ext)
+        } catch (_: Throwable) {
+            null
+        } ?: when (ext) {
+                "txt", "text", "log" -> "text/plain"
                 "json" -> "application/json"
                 "js" -> "application/javascript"
                 "css" -> "text/css"
                 "html", "htm" -> "text/html"
+                "xml" -> "text/xml"
                 "svg" -> "image/svg+xml"
+                "png" -> "image/png"
+                "jpg", "jpeg" -> "image/jpeg"
+                "gif" -> "image/gif"
+                "webp" -> "image/webp"
+                "pdf" -> "application/pdf"
                 "mp3" -> "audio/mpeg"
                 "mp4" -> "video/mp4"
                 "apk" -> "application/vnd.android.package-archive"

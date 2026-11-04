@@ -43,7 +43,8 @@
   // Application State
   // =========================================================================
   const state = {
-    currentPath: '/storage/emulated/0',
+    rootPath: '', // Dynamic root path initialized from /api/info
+    currentPath: '',
     parentPath: null,
     files: [],
     filteredFiles: [],
@@ -232,7 +233,8 @@
     activityList: document.getElementById('activityList'),
     activityEmpty: document.getElementById('activityEmpty'),
     btnActivityRefresh: document.getElementById('btnActivityRefresh'),
-    btnActivityClear: document.getElementById('btnActivityClear')
+    btnActivityClear: document.getElementById('btnActivityClear'),
+    viewViewport: document.getElementById('viewViewport')
   };
 
   // =========================================================================
@@ -451,11 +453,13 @@
           const data = await res.json();
           state.serverInfo = data;
 
-          if (data.readOnly !== undefined) {
-            state.isReadOnly = !!data.readOnly;
-          } else if (data.accessMode) {
-            state.isReadOnly = data.accessMode.toLowerCase().includes('ro') || data.accessMode.toLowerCase().includes('read');
+          if (data.rootPath) {
+            state.rootPath = data.rootPath;
+          } else if (data.currentPath) {
+            state.rootPath = data.currentPath;
           }
+
+          syncPermissions(data);
 
           if (data.pinRequired !== undefined) {
             state.pinRequired = !!data.pinRequired;
@@ -465,6 +469,7 @@
           }
 
           updateServerUi(data);
+          updateAuthUi();
           return data;
         }
       } catch (e) {
@@ -496,8 +501,12 @@
           closeModal();
           showToast('Access unlocked successfully', 'success');
           updateAuthUi();
-          loadDirectory(state.currentPath);
-          this.getInfo();
+          const info = await this.getInfo();
+          if (info) {
+            state.rootPath = info.rootPath || info.currentPath || state.rootPath || '/';
+            state.currentPath = info.currentPath || info.rootPath || state.currentPath || '/';
+          }
+          loadDirectory(state.currentPath || state.rootPath || '/');
           return true;
         } else {
           return false;
@@ -524,13 +533,12 @@
      * POST /api/mkdir - Create a new directory
      */
     async mkdir(parentPath, folderName) {
-      const fullPath = parentPath.endsWith('/') ? parentPath + folderName : `${parentPath}/${folderName}`;
+      const cleanName = folderName.trim();
       const res = await this.request('/api/mkdir', {
         method: 'POST',
         body: JSON.stringify({
-          path: fullPath,
-          parent: parentPath,
-          name: folderName
+          path: parentPath,
+          name: cleanName
         })
       });
       if (!res.ok) {
@@ -544,14 +552,12 @@
      * POST /api/rename - Rename file or folder
      */
     async rename(oldPath, newName) {
-      const parent = oldPath.substring(0, oldPath.lastIndexOf('/')) || '/';
-      const newPath = parent.endsWith('/') ? parent + newName : `${parent}/${newName}`;
+      const cleanName = newName.trim();
       const res = await this.request('/api/rename', {
         method: 'POST',
         body: JSON.stringify({
           path: oldPath,
-          newName: newName,
-          newPath: newPath
+          newName: cleanName
         })
       });
       if (!res.ok) {
@@ -566,22 +572,41 @@
      */
     async delete(paths) {
       if (!Array.isArray(paths)) paths = [paths];
-      // Try DELETE with query param or body
-      let url = `/api/delete?path=${encodeURIComponent(paths[0])}`;
-      let options = { method: 'DELETE' };
+      if (paths.length === 0) return true;
 
+      // When multiple paths, attempt batch API first, fallback to sequential
       if (paths.length > 1) {
-        url = '/api/delete';
-        options = {
-          method: 'DELETE',
-          body: JSON.stringify({ paths: paths })
-        };
+        try {
+          const res = await this.request('/api/delete', {
+            method: 'DELETE',
+            body: JSON.stringify({ paths: paths })
+          });
+          if (res.ok) return true;
+        } catch (_) {
+          // Fallback to sequential deletion below
+        }
       }
 
-      const res = await this.request(url, options);
-      if (!res.ok) {
-        const err = await res.text();
-        throw new Error(err || 'Failed to delete item(s)');
+      let lastError = null;
+      let successCount = 0;
+      for (const p of paths) {
+        try {
+          const res = await this.request(`/api/delete?path=${encodeURIComponent(p)}`, {
+            method: 'DELETE'
+          });
+          if (res.ok) {
+            successCount++;
+          } else {
+            const err = await res.text();
+            lastError = err || `Failed to delete ${p}`;
+          }
+        } catch (e) {
+          lastError = e.message;
+        }
+      }
+
+      if (lastError && successCount === 0) {
+        throw new Error(lastError);
       }
       return true;
     },
@@ -762,21 +787,38 @@
   };
 
   // =========================================================================
-  // UI Update Helpers
+  // UI Update Helpers & Permission Synchronization
   // =========================================================================
 
+  /**
+   * Determine isReadOnly reliably from various API formats
+   */
+  function syncPermissions(data) {
+    if (!data) return;
+    if (data.canWrite !== undefined && data.canWrite !== null) {
+      state.isReadOnly = !data.canWrite;
+    } else if (data.isReadOnly !== undefined && data.isReadOnly !== null) {
+      state.isReadOnly = !!data.isReadOnly;
+    } else if (data.readOnly !== undefined && data.readOnly !== null) {
+      state.isReadOnly = !!data.readOnly;
+    } else if (typeof data.accessMode === 'string' && data.accessMode.trim()) {
+      const mode = data.accessMode.toUpperCase();
+      state.isReadOnly = mode.includes('RO') || mode.includes('READ');
+    }
+  }
+
   function updateServerUi(info) {
-    if (!info) return;
+    const currentInfo = info || state.serverInfo;
 
     // Device Name
-    if (info.deviceName) {
-      dom.serverDeviceName.textContent = info.deviceName;
+    if (currentInfo && currentInfo.deviceName) {
+      dom.serverDeviceName.textContent = currentInfo.deviceName;
     }
 
     // Storage info
-    if (info.storage) {
-      const total = info.storage.total || 0;
-      const free = info.storage.free || 0;
+    if (currentInfo && currentInfo.storage) {
+      const total = currentInfo.storage.total || 0;
+      const free = currentInfo.storage.free || 0;
       const used = total - free;
       const percent = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
 
@@ -784,25 +826,47 @@
       dom.internalDriveText.textContent = `${formatBytes(free)} free of ${formatBytes(total)}`;
     }
 
-    // Access Mode badge
+    // Access Mode badge & write action groups
+    const writeElements = document.querySelectorAll('.write-action-group');
     if (state.isReadOnly) {
       dom.accessBadge.className = 'badge badge-access badge-ro';
-      dom.accessBadge.querySelector('.badge-label').textContent = 'Read-Only';
+      const label = dom.accessBadge.querySelector('.badge-label');
+      if (label) label.textContent = 'Read-Only';
       dom.accessBadge.title = 'Access Mode: Read-Only (Write actions disabled)';
-      dom.statusPermissionBadge.textContent = 'Read-Only';
+      if (dom.statusPermissionBadge) dom.statusPermissionBadge.textContent = 'Read-Only';
+
       // Disable write action buttons
-      document.querySelectorAll('.write-action-group').forEach(el => {
+      writeElements.forEach(el => {
         el.classList.add('disabled');
         el.setAttribute('aria-disabled', 'true');
+        if (el.tagName === 'BUTTON') {
+          el.disabled = true;
+        }
+        el.querySelectorAll('button').forEach(btn => {
+          btn.disabled = true;
+          btn.classList.add('disabled');
+          btn.setAttribute('aria-disabled', 'true');
+        });
       });
     } else {
       dom.accessBadge.className = 'badge badge-access badge-full';
-      dom.accessBadge.querySelector('.badge-label').textContent = 'Full-Access';
+      const label = dom.accessBadge.querySelector('.badge-label');
+      if (label) label.textContent = 'Full Access';
       dom.accessBadge.title = 'Access Mode: Full Read/Write Access';
-      dom.statusPermissionBadge.textContent = 'Read / Write';
-      document.querySelectorAll('.write-action-group').forEach(el => {
+      if (dom.statusPermissionBadge) dom.statusPermissionBadge.textContent = 'Full Access';
+
+      // Enable write action buttons
+      writeElements.forEach(el => {
         el.classList.remove('disabled');
         el.removeAttribute('aria-disabled');
+        if (el.tagName === 'BUTTON') {
+          el.disabled = false;
+        }
+        el.querySelectorAll('button').forEach(btn => {
+          btn.disabled = false;
+          btn.classList.remove('disabled');
+          btn.removeAttribute('aria-disabled');
+        });
       });
     }
   }
@@ -862,18 +926,23 @@
     showLoading(true);
     state.selectedFiles.clear();
     updateSelectionBar();
+    hideErrorState();
 
     try {
       const data = await api.list(path);
 
       // Normalize response
-      state.currentPath = data.path || path;
-      state.parentPath = data.parent || getParentDirectory(state.currentPath);
-
-      if (data.canWrite !== undefined) {
-        state.isReadOnly = !data.canWrite;
-        updateServerUi(state.serverInfo);
+      state.currentPath = data.absolutePath || data.path || path;
+      if (data.isRoot || (state.rootPath && state.currentPath === state.rootPath)) {
+        state.parentPath = null;
+      } else if (data.parent !== undefined && data.parent !== null) {
+        state.parentPath = data.parent;
+      } else {
+        state.parentPath = getParentDirectory(state.currentPath);
       }
+
+      syncPermissions(data);
+      updateServerUi(state.serverInfo);
 
       let rawFiles = [];
       if (Array.isArray(data.files)) {
@@ -884,11 +953,13 @@
         rawFiles = data;
       }
 
-      // Normalize items
+      // Normalize items with fully-resolved absolute paths
       state.files = rawFiles.map(item => {
         const isDir = Boolean(item.isDirectory || item.isDir || item.type === 'directory' || item.type === 'dir');
         const itemName = item.name || item.filename || '';
-        const itemPath = item.path || (state.currentPath.endsWith('/') ? state.currentPath + itemName : `${state.currentPath}/${itemName}`);
+        const itemPath = (item.path && item.path.startsWith('/'))
+          ? item.path
+          : (state.currentPath.endsWith('/') ? `${state.currentPath}${itemName}` : `${state.currentPath}/${itemName}`);
         return {
           name: itemName,
           path: itemPath,
@@ -908,6 +979,7 @@
     } catch (err) {
       if (err.message !== 'Authentication required') {
         showToast(`Failed to open folder: ${err.message}`, 'error');
+        showErrorState(err.message, path);
       }
     } finally {
       showLoading(false);
@@ -915,21 +987,88 @@
   }
 
   function getParentDirectory(path) {
-    if (!path || path === '/' || path === '/storage/emulated/0') return null;
-    const clean = path.endsWith('/') ? path.slice(0, -1) : path;
+    if (!path) return null;
+    const clean = path.replace(/\/+$/, '');
+    const rootClean = state.rootPath ? state.rootPath.replace(/\/+$/, '') : '';
+    if (!clean || clean === '/' || (rootClean && clean === rootClean)) {
+      return null;
+    }
     const idx = clean.lastIndexOf('/');
     if (idx <= 0) return '/';
-    return clean.substring(0, idx);
+    const parent = clean.substring(0, idx);
+    if (rootClean && clean.startsWith(rootClean) && parent.length < rootClean.length) {
+      return rootClean;
+    }
+    return parent;
   }
 
   function showLoading(show) {
     if (show) {
       dom.loadingState.classList.remove('hidden');
       dom.emptyState.classList.add('hidden');
+      hideErrorState();
       dom.fileTableBody.innerHTML = '';
       dom.gridViewContainer.innerHTML = '';
     } else {
       dom.loadingState.classList.add('hidden');
+    }
+  }
+
+  function showErrorState(message, retryPath) {
+    dom.loadingState.classList.add('hidden');
+    dom.emptyState.classList.add('hidden');
+    dom.listViewContainer.classList.add('hidden');
+    dom.gridViewContainer.classList.add('hidden');
+
+    let errorContainer = document.getElementById('errorState');
+    if (!errorContainer) {
+      errorContainer = document.createElement('div');
+      errorContainer.id = 'errorState';
+      errorContainer.className = 'state-container';
+      const viewport = dom.viewViewport || document.getElementById('viewViewport') || dom.listViewContainer.parentElement;
+      viewport.appendChild(errorContainer);
+    }
+    errorContainer.classList.remove('hidden');
+    errorContainer.innerHTML = `
+      <div class="state-icon color-rose">
+        <svg class="svg-icon" viewBox="0 0 24 24" style="width:3rem;height:3rem;"><circle cx="12" cy="12" r="10" stroke="currentColor" stroke-width="2"/><path d="M12 8v4m0 4h.01" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </div>
+      <h3 class="state-title" style="margin-top:1rem;">Failed to Load Directory</h3>
+      <p class="state-desc" style="max-width:460px;margin:0.5rem auto 1.5rem auto;color:var(--text-muted);">${escapeHtml(message || 'An error occurred while loading this folder.')}</p>
+      <div style="display:flex;gap:0.75rem;justify-content:center;flex-wrap:wrap;">
+        <button id="btnRetryLoad" class="btn btn-primary">
+          <svg class="svg-icon" viewBox="0 0 24 24" style="width:1.1rem;height:1.1rem;"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Retry</span>
+        </button>
+        ${state.rootPath && state.currentPath !== state.rootPath ? `
+          <button id="btnGoHomeFromError" class="btn btn-secondary">
+            <span>Go to Home</span>
+          </button>
+        ` : ''}
+      </div>
+    `;
+
+    const retryBtn = errorContainer.querySelector('#btnRetryLoad');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => {
+        errorContainer.classList.add('hidden');
+        loadDirectory(retryPath);
+      });
+    }
+
+    const homeBtn = errorContainer.querySelector('#btnGoHomeFromError');
+    if (homeBtn) {
+      homeBtn.addEventListener('click', () => {
+        errorContainer.classList.add('hidden');
+        loadDirectory(state.rootPath || '/');
+      });
+    }
+  }
+
+  function hideErrorState() {
+    const errorContainer = document.getElementById('errorState');
+    if (errorContainer) {
+      errorContainer.classList.add('hidden');
     }
   }
 
@@ -939,36 +1078,76 @@
   function renderBreadcrumbs() {
     dom.breadcrumbList.innerHTML = '';
 
-    const path = state.currentPath;
-    const segments = path.split('/').filter(Boolean);
+    const rootPath = state.rootPath ? state.rootPath.replace(/\/+$/, '') : '';
+    const currentPath = state.currentPath ? state.currentPath.replace(/\/+$/, '') : '';
 
-    // Root element
-    const rootLi = document.createElement('li');
-    rootLi.className = 'breadcrumb-item' + (segments.length === 0 ? ' active' : '');
-    rootLi.innerHTML = `<a href="#" data-path="/">Root</a>`;
-    rootLi.querySelector('a').addEventListener('click', (e) => {
-      e.preventDefault();
-      loadDirectory('/');
-    });
-    dom.breadcrumbList.appendChild(rootLi);
+    const homeSvg = `<svg class="svg-icon breadcrumb-icon" viewBox="0 0 24 24" style="width:1rem;height:1rem;margin-right:0.35rem;vertical-align:text-bottom;"><path d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 
-    let accumulatedPath = '';
-    segments.forEach((seg, index) => {
-      accumulatedPath += '/' + seg;
-      const isLast = index === segments.length - 1;
-      const li = document.createElement('li');
-      li.className = 'breadcrumb-item' + (isLast ? ' active' : '');
+    const isUnderRoot = rootPath && (currentPath === rootPath || currentPath.startsWith(rootPath + '/'));
 
-      let displayLabel = seg;
-      if (accumulatedPath === '/storage/emulated/0') displayLabel = 'Internal Storage';
-
-      li.innerHTML = `<a href="#" data-path="${accumulatedPath}">${escapeHtml(displayLabel)}</a>`;
-      li.querySelector('a').addEventListener('click', (e) => {
+    if (isUnderRoot) {
+      const isAtRoot = currentPath === rootPath;
+      const rootLi = document.createElement('li');
+      rootLi.className = 'breadcrumb-item' + (isAtRoot ? ' active' : '');
+      rootLi.innerHTML = `<a href="#" data-path="${escapeHtml(state.rootPath || '/')}">${homeSvg}<span>Home</span></a>`;
+      rootLi.querySelector('a').addEventListener('click', (e) => {
         e.preventDefault();
-        loadDirectory(accumulatedPath);
+        loadDirectory(state.rootPath || '/');
       });
-      dom.breadcrumbList.appendChild(li);
-    });
+      dom.breadcrumbList.appendChild(rootLi);
+
+      const relativePart = currentPath.slice(rootPath.length).replace(/^\/+/, '');
+      if (relativePart) {
+        const segments = relativePart.split('/').filter(Boolean);
+        let accumulatedPath = rootPath;
+
+        segments.forEach((seg, index) => {
+          accumulatedPath += '/' + seg;
+          const isLast = index === segments.length - 1;
+          const li = document.createElement('li');
+          li.className = 'breadcrumb-item' + (isLast ? ' active' : '');
+
+          const targetPath = accumulatedPath;
+          li.innerHTML = `<a href="#" data-path="${escapeHtml(targetPath)}">${escapeHtml(seg)}</a>`;
+          li.querySelector('a').addEventListener('click', (e) => {
+            e.preventDefault();
+            loadDirectory(targetPath);
+          });
+          dom.breadcrumbList.appendChild(li);
+        });
+      }
+    } else {
+      const segments = currentPath.split('/').filter(Boolean);
+      const isAtRoot = segments.length === 0;
+
+      const rootLi = document.createElement('li');
+      rootLi.className = 'breadcrumb-item' + (isAtRoot ? ' active' : '');
+      rootLi.innerHTML = `<a href="#" data-path="/">${homeSvg}<span>Root</span></a>`;
+      rootLi.querySelector('a').addEventListener('click', (e) => {
+        e.preventDefault();
+        loadDirectory('/');
+      });
+      dom.breadcrumbList.appendChild(rootLi);
+
+      let accumulatedPath = '';
+      segments.forEach((seg, index) => {
+        accumulatedPath += '/' + seg;
+        const isLast = index === segments.length - 1;
+        const li = document.createElement('li');
+        li.className = 'breadcrumb-item' + (isLast ? ' active' : '');
+
+        let displayLabel = seg;
+        if (accumulatedPath === '/storage/emulated/0') displayLabel = 'Internal Storage';
+
+        const targetPath = accumulatedPath;
+        li.innerHTML = `<a href="#" data-path="${escapeHtml(targetPath)}">${escapeHtml(displayLabel)}</a>`;
+        li.querySelector('a').addEventListener('click', (e) => {
+          e.preventDefault();
+          loadDirectory(targetPath);
+        });
+        dom.breadcrumbList.appendChild(li);
+      });
+    }
 
     // Scroll breadcrumbs to end
     const container = document.getElementById('breadcrumbBar');
@@ -977,7 +1156,7 @@
     }
 
     // Up button status
-    if (state.parentPath && state.currentPath !== '/') {
+    if (state.parentPath && state.currentPath !== state.rootPath && state.currentPath !== '/') {
       dom.goUpBtn.removeAttribute('disabled');
       dom.goUpBtn.classList.remove('disabled');
     } else {
@@ -993,7 +1172,7 @@
     const items = dom.sidebar.querySelectorAll('.nav-item');
     items.forEach(el => {
       const itemPath = el.getAttribute('data-path');
-      if (itemPath === state.currentPath) {
+      if (itemPath && (itemPath === state.currentPath || (itemPath === state.rootPath && state.currentPath === state.rootPath))) {
         el.classList.add('active');
       } else {
         el.classList.remove('active');
@@ -1058,17 +1237,46 @@
   // =========================================================================
 
   function renderFileViews() {
+    hideErrorState();
     const files = state.filteredFiles;
 
     // Handle Empty State
     if (files.length === 0) {
       dom.emptyState.classList.remove('hidden');
+      let actionsEl = dom.emptyState.querySelector('.state-actions');
+      if (!actionsEl) {
+        actionsEl = document.createElement('div');
+        actionsEl.className = 'state-actions write-action-group';
+        dom.emptyState.appendChild(actionsEl);
+      }
+
       if (state.searchQuery.trim() || state.categoryFilter !== 'all') {
         dom.emptyStateTitle.textContent = 'No Matching Results';
-        dom.emptyStateDesc.textContent = `No items found matching filter criteria.`;
+        dom.emptyStateDesc.textContent = 'No items found matching filter criteria.';
+        actionsEl.classList.add('hidden');
       } else {
-        dom.emptyStateTitle.textContent = 'Folder is Empty';
-        dom.emptyStateDesc.textContent = 'There are no files or subdirectories in this folder.';
+        dom.emptyStateTitle.textContent = 'This folder is empty';
+        dom.emptyStateDesc.textContent = 'No files or folders found here.';
+
+        if (state.isReadOnly) {
+          actionsEl.classList.add('hidden');
+        } else {
+          actionsEl.classList.remove('hidden');
+          actionsEl.innerHTML = `
+            <button id="emptyUploadBtn" class="btn btn-primary" title="Upload files to this folder">
+              <svg class="svg-icon" viewBox="0 0 24 24" style="width:1.1rem;height:1.1rem;margin-right:0.35rem;"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span>+ Upload Files</span>
+            </button>
+            <button id="emptyNewFolderBtn" class="btn btn-secondary" title="Create a new folder here">
+              <svg class="svg-icon" viewBox="0 0 24 24" style="width:1.1rem;height:1.1rem;margin-right:0.35rem;"><path d="M9 13h6m-3-3v6m-7 4h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+              <span>+ New Folder</span>
+            </button>
+          `;
+          const upBtn = actionsEl.querySelector('#emptyUploadBtn');
+          if (upBtn) upBtn.addEventListener('click', () => dom.fileInput && dom.fileInput.click());
+          const newFoldBtn = actionsEl.querySelector('#emptyNewFolderBtn');
+          if (newFoldBtn) newFoldBtn.addEventListener('click', () => promptNewFolder());
+        }
       }
       dom.fileTableBody.innerHTML = '';
       dom.gridViewContainer.innerHTML = '';
@@ -1077,6 +1285,7 @@
     }
 
     dom.emptyState.classList.add('hidden');
+    setViewMode(state.viewMode);
 
     // 1. Render Table Rows
     dom.fileTableBody.innerHTML = '';
@@ -2292,17 +2501,17 @@
     const originalText = btn ? btn.innerHTML : '';
     if (btn) {
       btn.disabled = true;
-      btn.innerHTML = `<span class="spinner-sm"></span><span>Sending...</span>`;
+      btn.innerHTML = `<span class="spinner-sm"></span><span>Pushing to Phone...</span>`;
     }
 
     try {
       const res = await api.sendClipboard(clip);
       if (res && res.success) {
-        showToast(`Shared ${clip.type.toLowerCase()} to device clipboard`, 'success');
+        showToast(`✓ Pushed to phone clipboard!`, 'success');
         clearClipComposer();
         await fetchAndRenderClipboard();
       } else {
-        showToast('Failed to share clipboard item', 'error');
+        showToast('Failed to push clipboard item to phone', 'error');
       }
     } catch (err) {
       showToast('Error sharing clipboard item: ' + err.message, 'error');
@@ -2338,7 +2547,7 @@
 
     const latest = state.clipboardHistory.find(it => it.source === 'device') || state.clipboardHistory[0];
     if (!latest) {
-      showToast('No device clipboard items found yet', 'warning');
+      showToast('No phone clipboard items found yet', 'warning');
       return;
     }
 
@@ -2348,10 +2557,10 @@
       } else {
         fallbackCopyText(latest.content);
       }
-      showToast(`Copied latest device ${latest.type.toLowerCase()} to system clipboard!`, 'success');
+      showToast('✓ Copied to PC Clipboard', 'success');
     } catch (e) {
       fallbackCopyText(latest.content);
-      showToast(`Copied latest device ${latest.type.toLowerCase()} to system clipboard!`, 'success');
+      showToast('✓ Copied to PC Clipboard', 'success');
     }
   }
 
@@ -2562,7 +2771,7 @@
         const origHtml = btn.innerHTML;
         btn.classList.add('btn-copied');
         btn.innerHTML = `<span>✓ Copied</span>`;
-        showToast('Copied to system clipboard', 'success', 2000);
+        showToast('✓ Copied to PC Clipboard', 'success', 2000);
 
         setTimeout(() => {
           btn.classList.remove('btn-copied');
@@ -3258,17 +3467,28 @@
     initClipboardDragAndDrop();
     initGlobalPasteListener();
 
-    // 3. Fetch Server Info (Read-only mode, Auth status, Storage)
-    await api.getInfo();
+    // 3. Fetch Server Info (Read-only mode, Auth status, Storage, dynamic root) FIRST
+    const data = await api.getInfo();
+    if (data) {
+      state.rootPath = data.rootPath || data.currentPath || state.rootPath || '/';
+      state.currentPath = data.currentPath || data.rootPath || state.currentPath || state.rootPath || '/';
+    } else {
+      state.rootPath = state.rootPath || '/';
+      state.currentPath = state.currentPath || state.rootPath || '/';
+    }
+
+    if (dom.navInternalStorage && state.rootPath) {
+      dom.navInternalStorage.setAttribute('data-path', state.rootPath);
+    }
 
     // 4. Initial Directory Load
     await loadDirectory(state.currentPath);
 
-    // 5. Initial Clipboard Sync & Auto-polling (Every 4 seconds)
+    // 5. Initial Clipboard Sync & Auto-polling (Every 2.5 seconds for real-time sync)
     fetchAndRenderClipboard(true);
     state.clipboardPollTimer = setInterval(() => {
       fetchAndRenderClipboard(true);
-    }, 4000);
+    }, 2500);
   }
 
   // Run on DOM ready

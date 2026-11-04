@@ -44,7 +44,7 @@
         <!-- Access Mode Pill -->
         <div id="accessBadge" class="badge badge-access badge-full" title="Access Mode: Full Access">
           <span class="badge-dot"></span>
-          <span class="badge-label">Full-Access</span>
+          <span class="badge-label">Full Access</span>
         </div>
 
         <!-- PIN Status Indicator -->
@@ -344,7 +344,8 @@
             <p class="state-desc" id="emptyStateDesc">There are no files or subdirectories found here.</p>
             <div class="state-actions write-action-group">
               <button class="btn btn-primary" onclick="document.getElementById('btnUploadFile').click()">
-                Upload First File
+                <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                <span>Upload First File</span>
               </button>
             </div>
           </div>
@@ -775,18 +776,18 @@
                     <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
                     <span>Paste Clipboard</span>
                   </button>
-                  <button type="button" id="btnClipCopyLatest" class="btn btn-secondary btn-sm" title="Copy latest device clip directly to your computer clipboard">
+                  <button type="button" id="btnClipCopyLatest" class="btn btn-secondary btn-sm" title="Copy latest clip from Android phone to your PC clipboard">
                     <svg class="svg-icon" viewBox="0 0 24 24"><path d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-                    <span>Copy Latest from Device</span>
+                    <span>Copy Latest from Phone</span>
                   </button>
                   <button type="button" id="btnClipClear" class="btn btn-secondary btn-sm" title="Clear current draft">
                     <span>Clear</span>
                   </button>
                 </div>
                 <div class="clipboard-actions-right">
-                  <button type="button" id="btnClipSend" class="btn btn-primary" title="Send to phone clipboard">
+                  <button type="button" id="btnClipSend" class="btn btn-primary" title="Push immediately to Android phone clipboard">
                     <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    <span>Send to Device</span>
+                    <span>Push to Phone</span>
                   </button>
                 </div>
               </div>

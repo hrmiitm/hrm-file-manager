@@ -143,7 +143,7 @@ fun HomeScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text("HRM File Manager", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                            Text("Fast • LAN Share • ES Style", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Fast • LAN Share • Modern", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 },
@@ -275,7 +275,7 @@ fun HomeScreen(
                             Icon(Icons.Default.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(28.dp))
                             Spacer(modifier = Modifier.height(8.dp))
                             Text("📡 Quick Share", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("Instant HTTP server on :8080", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Instant HTTP server on :2026", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
 
@@ -289,7 +289,7 @@ fun HomeScreen(
                             Icon(Icons.Default.Public, contentDescription = null, tint = AccentOrange, modifier = Modifier.size(28.dp))
                             Spacer(modifier = Modifier.height(8.dp))
                             Text("🌐 Web Manager", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            Text("Full Web App on :8000", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("Full Web App on :2027", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }

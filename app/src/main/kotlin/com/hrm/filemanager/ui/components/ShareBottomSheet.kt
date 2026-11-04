@@ -62,7 +62,7 @@ fun ShareBottomSheet(
 
     var selectedMode by remember { mutableStateOf(initialMode) }
     var selectedAccessMode by remember { mutableStateOf(AccessMode.READ_ONLY) }
-    var portText by remember { mutableStateOf(if (initialMode == ShareMode.QUICK_SHARE) "8080" else "8000") }
+    var portText by remember { mutableStateOf(if (initialMode == ShareMode.QUICK_SHARE) "2026" else "2027") }
     var enablePin by remember { mutableStateOf(false) }
     var pinText by remember { mutableStateOf("") }
     var autoStopMinutes by remember { mutableIntStateOf(0) }
@@ -103,7 +103,7 @@ fun ShareBottomSheet(
                     selected = selectedMode == ShareMode.QUICK_SHARE,
                     onClick = {
                         selectedMode = ShareMode.QUICK_SHARE
-                        portText = "8080"
+                        portText = "2026"
                     },
                     shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
                 ) {
@@ -115,7 +115,7 @@ fun ShareBottomSheet(
                     selected = selectedMode == ShareMode.WEB_MANAGER,
                     onClick = {
                         selectedMode = ShareMode.WEB_MANAGER
-                        portText = "8000"
+                        portText = "2027"
                     },
                     shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
                 ) {
@@ -214,7 +214,7 @@ fun ShareBottomSheet(
             // Action Button
             Button(
                 onClick = {
-                    val port = portText.toIntOrNull() ?: if (selectedMode == ShareMode.QUICK_SHARE) 8080 else 8000
+                    val port = portText.toIntOrNull() ?: if (selectedMode == ShareMode.QUICK_SHARE) 2026 else 2027
                     val pin = if (enablePin && pinText.isNotEmpty()) pinText else null
                     onStartShare(
                         ShareConfig(
@@ -236,7 +236,7 @@ fun ShareBottomSheet(
                 )
             ) {
                 Text(
-                    text = if (selectedMode == ShareMode.QUICK_SHARE) "Start Quick Share (:8080)" else "Launch Web Manager (:8000)",
+                    text = if (selectedMode == ShareMode.QUICK_SHARE) "Start Quick Share (:2026)" else "Launch Web Manager (:2027)",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
                 )

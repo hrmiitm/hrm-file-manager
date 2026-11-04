@@ -6,7 +6,7 @@ Welcome to the **HRM File Manager** codebase. This guide is written for autonomo
 
 ## 1. Project Overview & Core Capabilities
 
-**HRM File Manager** is a high-performance Android file manager application designed with an **ES File Explorer** layout philosophy, modernized with **Material Design 3**, responsive dark/light theming, and an embedded **HTTP LAN File Sharing** server with real-time cross-device capabilities.
+**HRM File Manager** is a high-performance Android file manager application modernized with **Material Design 3**, responsive dark/light theming, and an embedded **HTTP LAN File Sharing** server with real-time cross-device capabilities.
 
 ### Key Capabilities:
 1. **Full-Featured Android File Manager**:
@@ -17,8 +17,8 @@ Welcome to the **HRM File Manager** codebase. This guide is written for autonomo
    - App Manager: lists installed user/system packages and extracts/backs up APKs to `Download/HRM_Backups/`.
    - In-app viewers: Image Viewer (zoom, pan, EXIF metadata) and Text Editor (edit, find, line counts, save).
 2. **Dual-Mode HTTP LAN Sharing**:
-   - **Quick Share (Port 8080)**: One-tap instant folder sharing serving lightweight, zero-dependency HTML directory listings with direct downloads and optional upload form.
-   - **Web Manager (Port 8000)**: Rich Single-Page Application (SPA) on `0.0.0.0` exposing the full device filesystem for desktop/laptop browsers on the same Wi-Fi network. Supports drag-and-drop uploads, breadcrumbs, search, multi-selection, and in-browser previews.
+   - **Quick Share (Port 2026)**: One-tap instant folder sharing serving lightweight, zero-dependency HTML directory listings with direct downloads and optional upload form.
+   - **Web Manager (Port 2027)**: Rich Single-Page Application (SPA) on `0.0.0.0` exposing the full device filesystem for desktop/laptop browsers on the same Wi-Fi network. Supports drag-and-drop uploads, breadcrumbs, search, multi-selection, and in-browser previews.
    - Granular permission control: Read-Only vs Full Access, port selector, optional PIN authentication, and auto-stop timer.
 3. **Cross-Platform Shared Clipboard**:
    - Bi-directional sync between Android phone and browser Web Manager.
@@ -231,3 +231,4 @@ The embedded NanoHTTPD server in `HrmHttpServer.kt` handles the following endpoi
 - [ ] No external CDN links introduced to `app/src/main/assets/webapp/`.
 - [ ] Any file/directory operations respect canonical path checks (Zip Slip & path traversal).
 - [ ] Sensitive/temporary files are properly ignored in `.gitignore`.
+

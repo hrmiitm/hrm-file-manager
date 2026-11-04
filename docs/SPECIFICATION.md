@@ -1,6 +1,6 @@
 # HRM File Manager — Product Specification
 
-> A modern Android file manager with built-in HTTP-based LAN sharing, inspired by ES File Explorer, with a polished dark/light UI.
+> A high-performance, modern Android file manager with built-in HTTP-based LAN sharing, Material Design 3, real-time shared clipboard, and a polished dark/light UI.
 
 ---
 

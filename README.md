@@ -1,6 +1,6 @@
 # HRM File Manager 📁⚡
 
-> **A powerful, modern Android File Manager with ES File Explorer aesthetics, Material Design 3, embedded dual-mode HTTP LAN file sharing, real-time cross-device clipboard sync, and comprehensive audit history.**
+> **A powerful, modern Android File Manager with Material Design 3, embedded dual-mode HTTP LAN file sharing, real-time cross-device clipboard sync, and comprehensive audit history.**
 
 [![Android](https://img.shields.io/badge/Platform-Android_8.0+-3DDC84.svg?style=flat&logo=android)](https://www.android.com/)
 [![Kotlin](https://img.shields.io/badge/Language-Kotlin_2.0.21-7F52FF.svg?style=flat&logo=kotlin)](https://kotlinlang.org/)
@@ -12,7 +12,7 @@
 
 ## 🌟 Key Features
 
-### 1. Modern File Management (ES File Explorer Style)
+### 1. Modern File Management
 - **Material 3 Interface**: High-contrast dark and light themes, rounded elevation cards, Inter typography, and fluid state animations.
 - **Storage Overview**: Visual progress bars showing used vs available space for Internal Storage and external SD Card / USB OTG drives.
 - **Quick Categories**: Instant access to Images, Videos, Audio, Documents, APKs, Archives, Downloads, and Recent files.
@@ -151,3 +151,4 @@ When the HTTP sharing server is running, LAN clients can communicate via the fol
 
 ## 📄 License
 This project is licensed under the Apache License 2.0.
+

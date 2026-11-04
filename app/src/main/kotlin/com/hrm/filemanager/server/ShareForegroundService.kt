@@ -5,13 +5,19 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
+import com.hrm.filemanager.HrmApplication
+import com.hrm.filemanager.data.model.ClipboardItem
+import com.hrm.filemanager.data.model.ClipboardType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,6 +34,8 @@ class ShareForegroundService : Service() {
     private var wifiLock: WifiManager.WifiLock? = null
     private var autoStopJob: Job? = null
     private val serviceScope = CoroutineScope(Dispatchers.Default)
+    private var clipboardListener: ClipboardManager.OnPrimaryClipChangedListener? = null
+    private var lastCapturedClip: String? = null
 
     companion object {
         const val CHANNEL_ID = "hrm_share_service_channel"
@@ -50,7 +58,7 @@ class ShareForegroundService : Service() {
             mode: ShareMode,
             accessMode: AccessMode,
             rootPath: String,
-            port: Int = if (mode == ShareMode.QUICK_SHARE) 8080 else 8000,
+            port: Int = if (mode == ShareMode.QUICK_SHARE) 2026 else 2027,
             pin: String? = null,
             autoStopMinutes: Int = 0
         ) {
@@ -89,7 +97,8 @@ class ShareForegroundService : Service() {
                 val modeStr = intent.getStringExtra(EXTRA_MODE) ?: ShareMode.QUICK_SHARE.name
                 val accessStr = intent.getStringExtra(EXTRA_ACCESS_MODE) ?: AccessMode.READ_ONLY.name
                 val rootPath = intent.getStringExtra(EXTRA_ROOT_PATH) ?: ""
-                val port = intent.getIntExtra(EXTRA_PORT, 8080)
+                val defaultPort = if (modeStr == ShareMode.QUICK_SHARE.name) 2026 else 2027
+                val port = intent.getIntExtra(EXTRA_PORT, defaultPort)
                 val pin = intent.getStringExtra(EXTRA_PIN)
                 val autoStop = intent.getIntExtra(EXTRA_AUTO_STOP, 0)
 
@@ -126,6 +135,7 @@ class ShareForegroundService : Service() {
             }
 
             acquireLocks()
+            startClipboardListener()
 
             _shareStatus.value = ShareStatus(
                 isRunning = true,
@@ -158,6 +168,7 @@ class ShareForegroundService : Service() {
     }
 
     private fun stopServer() {
+        stopClipboardListener()
         autoStopJob?.cancel()
         autoStopJob = null
         try {
@@ -166,6 +177,50 @@ class ShareForegroundService : Service() {
         server = null
         releaseLocks()
         _shareStatus.value = ShareStatus(isRunning = false)
+    }
+
+    private fun startClipboardListener() {
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return@post
+                lastCapturedClip = cm.primaryClip?.getItemAt(0)?.text?.toString()
+                clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
+                    val clip = cm.primaryClip ?: return@OnPrimaryClipChangedListener
+                    if (clip.itemCount > 0) {
+                        val text = clip.getItemAt(0)?.text?.toString()
+                        if (!text.isNullOrEmpty() && text != lastCapturedClip) {
+                            lastCapturedClip = text
+                            serviceScope.launch {
+                                val isUrl = text.startsWith("http://") || text.startsWith("https://")
+                                val item = ClipboardItem(
+                                    type = if (isUrl) ClipboardType.URL else ClipboardType.TEXT,
+                                    content = text,
+                                    sizeBytes = text.toByteArray(Charsets.UTF_8).size.toLong(),
+                                    source = "device"
+                                )
+                                HrmApplication.clipboardRepository.addItem(item)
+                                HrmApplication.actionLogRepository.logAction(
+                                    type = "CLIPBOARD_SYNC",
+                                    description = "Captured clip from Android Phone",
+                                    details = text.take(60)
+                                )
+                            }
+                        }
+                    }
+                }
+                cm.addPrimaryClipChangedListener(clipboardListener)
+            } catch (_: Exception) {}
+        }
+    }
+
+    private fun stopClipboardListener() {
+        Handler(Looper.getMainLooper()).post {
+            try {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboardListener?.let { cm?.removePrimaryClipChangedListener(it) }
+                clipboardListener = null
+            } catch (_: Exception) {}
+        }
     }
 
     private fun acquireLocks() {
