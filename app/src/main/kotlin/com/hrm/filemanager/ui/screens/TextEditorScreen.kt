@@ -48,6 +48,8 @@ import com.hrm.filemanager.data.repository.FileManagerRepository
 import kotlinx.coroutines.launch
 import java.io.File
 
+private const val MAX_EDITABLE_CHARS = 100_000
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TextEditorScreen(
@@ -61,12 +63,14 @@ fun TextEditorScreen(
 
     var content by remember { mutableStateOf("") }
     var isLoading by remember { mutableStateOf(true) }
-    var isReadOnly by remember { mutableStateOf(false) }
+    // Only the first MAX_EDITABLE_CHARS are loaded, so saving a longer file would cut off the rest.
+    val isTooLargeToEdit = remember(filePath) { file.length() > MAX_EDITABLE_CHARS }
+    var isReadOnly by remember(filePath) { mutableStateOf(isTooLargeToEdit) }
     var isModified by remember { mutableStateOf(false) }
 
     LaunchedEffect(filePath) {
         isLoading = true
-        content = repository.readFileText(filePath)
+        content = repository.readFileText(filePath, MAX_EDITABLE_CHARS)
         isLoading = false
     }
 
@@ -83,7 +87,7 @@ fun TextEditorScreen(
                 title = {
                     Column {
                         Text(file.name + if (isModified) " *" else "", fontWeight = FontWeight.Bold)
-                        Text("$lineCount lines • ${file.length()} bytes", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (isTooLargeToEdit) "Preview only • too large to edit" else "$lineCount lines • ${file.length()} bytes", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 navigationIcon = {
@@ -92,7 +96,7 @@ fun TextEditorScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { isReadOnly = !isReadOnly }) {
+                    IconButton(onClick = { isReadOnly = !isReadOnly }, enabled = !isTooLargeToEdit) {
                         Icon(if (isReadOnly) Icons.Default.Lock else Icons.Default.Edit, contentDescription = "Toggle Read-Only")
                     }
                     if (!isReadOnly) {

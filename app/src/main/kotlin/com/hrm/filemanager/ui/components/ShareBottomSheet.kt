@@ -139,7 +139,7 @@ fun ShareBottomSheet(
                 FilterChip(
                     selected = selectedAccessMode == AccessMode.READ_ONLY,
                     onClick = { selectedAccessMode = AccessMode.READ_ONLY },
-                    label = { Text("🔒 Read-Only (Browse & Download)") },
+                    label = { Text("🔒 Read-Only") },
                     leadingIcon = {
                         if (selectedAccessMode == AccessMode.READ_ONLY) {
                             Icon(Icons.Default.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -149,7 +149,7 @@ fun ShareBottomSheet(
                 FilterChip(
                     selected = selectedAccessMode == AccessMode.FULL_ACCESS,
                     onClick = { selectedAccessMode = AccessMode.FULL_ACCESS },
-                    label = { Text("✏️ Full Access (Upload & Edit)") },
+                    label = { Text("✏️ Full Access") },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = AccentOrange.copy(alpha = 0.2f),
                         selectedLabelColor = AccentOrange
@@ -213,6 +213,8 @@ fun ShareBottomSheet(
 
             // Action Button
             Button(
+                // Never start unprotected when the user asked for a PIN but has not typed one yet.
+                enabled = !enablePin || pinText.length >= 4,
                 onClick = {
                     val port = portText.toIntOrNull() ?: if (selectedMode == ShareMode.QUICK_SHARE) 2026 else 2027
                     val pin = if (enablePin && pinText.isNotEmpty()) pinText else null
@@ -236,7 +238,7 @@ fun ShareBottomSheet(
                 )
             ) {
                 Text(
-                    text = if (selectedMode == ShareMode.QUICK_SHARE) "Start Quick Share (:2026)" else "Launch Web Manager (:2027)",
+                    text = if (selectedMode == ShareMode.QUICK_SHARE) "Start Quick Share (:$portText)" else "Launch Web Manager (:$portText)",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold
                 )

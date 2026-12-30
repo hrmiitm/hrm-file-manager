@@ -131,12 +131,11 @@ fun BrowserScreen(
 
     val loadFiles = {
         scope.launch {
-            files = repository.listFiles(
-                path = currentPath,
-                showHidden = showHidden,
-                sortOption = sortOption,
-                categoryFilter = initialCategory
-            )
+            files = if (initialCategory != null) {
+                repository.listCategory(currentPath, initialCategory, showHidden, sortOption)
+            } else {
+                repository.listFiles(path = currentPath, showHidden = showHidden, sortOption = sortOption)
+            }
         }
     }
 
@@ -220,7 +219,11 @@ fun BrowserScreen(
                     title = {
                         Column {
                             Text(
-                                text = File(currentPath).name.ifEmpty { "Files" },
+                                text = when {
+                                    initialCategory != null -> categoryTitle(initialCategory)
+                                    currentPath == "/storage/emulated/0" -> "Internal Storage"
+                                    else -> File(currentPath).name.ifEmpty { "Files" }
+                                },
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
@@ -513,7 +516,7 @@ private fun handleItemClick(
         when (item.fileCategory) {
             FileCategory.IMAGE -> onViewImage(item.path)
             FileCategory.CODE, FileCategory.DOCUMENT -> {
-                if (item.extension in listOf("txt", "md", "json", "xml", "kt", "java", "py", "js", "html", "css", "c", "cpp", "sh")) {
+                if (isEditableText(item)) {
                     onEditText(item.path)
                 } else {
                     openWithExternalApp(context, item.path)
@@ -524,7 +527,11 @@ private fun handleItemClick(
     }
 }
 
-private fun openWithExternalApp(context: Context, path: String) {
+/** Text formats the built-in editor can open and save without damaging them (unlike PDF or DOCX). */
+internal fun isEditableText(item: FileItem): Boolean =
+    item.extension in listOf("txt", "md", "json", "xml", "kt", "java", "py", "js", "html", "css", "c", "cpp", "sh")
+
+internal fun openWithExternalApp(context: Context, path: String) {
     try {
         val file = File(path)
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.provider", file)
@@ -553,3 +560,12 @@ private fun shareFileIntent(context: Context, path: String) {
     }
 }
 
+private fun categoryTitle(category: FileCategory): String = when (category) {
+    FileCategory.IMAGE -> "Images"
+    FileCategory.VIDEO -> "Videos"
+    FileCategory.AUDIO -> "Audio"
+    FileCategory.DOCUMENT -> "Documents"
+    FileCategory.ARCHIVE -> "Archives"
+    FileCategory.APK -> "APKs"
+    else -> category.name.lowercase().replaceFirstChar { it.uppercase() }
+}

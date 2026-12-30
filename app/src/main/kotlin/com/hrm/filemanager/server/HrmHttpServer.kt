@@ -21,7 +21,7 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
-import java.net.URLDecoder
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -45,13 +45,15 @@ class HrmHttpServer(
     var totalUploads = 0
         private set
 
-    init {
-        // If PIN is enabled, generate an initial token requirement
+    companion object {
+        /** Marks clips the server put on the device clipboard, so they are not captured a second time. */
+        const val WEB_CLIP_LABEL = "HRM Web Clip"
     }
 
     override fun serve(session: IHTTPSession): Response {
         val uri = session.uri
         val method = session.method
+        assumeUtf8Body(session)
 
         // Handle CORS preflight
         if (method == Method.OPTIONS) {
@@ -95,6 +97,13 @@ class HrmHttpServer(
             addCorsHeaders(res)
             return res
         }
+    }
+
+    /** NanoHTTPD decodes bodies as US-ASCII unless a charset is declared, which garbles non-English text. */
+    private fun assumeUtf8Body(session: IHTTPSession) {
+        val contentType = session.headers["content-type"] ?: return
+        if (contentType.contains("charset", ignoreCase = true)) return
+        (session.headers as? HashMap<String, String>)?.put("content-type", "$contentType; charset=UTF-8")
     }
 
     private fun addCorsHeaders(response: Response) {
@@ -158,9 +167,18 @@ class HrmHttpServer(
                 put("success", true)
                 put("token", token)
             }
-            val res = newFixedLengthResponse(Response.Status.OK, "application/json", json.toString())
+            // The Quick Share PIN page is a plain HTML form, so send the browser on to the listing.
+            val res = if (session.uri == "/auth") {
+                newFixedLengthResponse(Response.Status.REDIRECT_SEE_OTHER, "text/html", "").apply {
+                    addHeader("Location", "/")
+                }
+            } else {
+                newFixedLengthResponse(Response.Status.OK, "application/json", json.toString())
+            }
             res.addHeader("Set-Cookie", "hrm_token=$token; Path=/; HttpOnly; SameSite=Lax")
             return res
+        } else if (session.uri == "/auth") {
+            return servePinPage(error = "Wrong PIN. Please try again.")
         } else {
             val json = JSONObject().apply {
                 put("success", false)
@@ -826,7 +844,7 @@ class HrmHttpServer(
             Handler(Looper.getMainLooper()).post {
                 try {
                     val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    val clip = ClipData.newPlainText("HRM Web Clip", item.content)
+                    val clip = ClipData.newPlainText(WEB_CLIP_LABEL, item.content)
                     cm?.setPrimaryClip(clip)
                     Toast.makeText(ctx, "Copied from Web: ${item.content.take(30)}...", Toast.LENGTH_SHORT).show()
                 } catch (_: Exception) {}
@@ -911,7 +929,7 @@ class HrmHttpServer(
                 }
             }
             totalUploads += count
-            val redirectUri = if (currentDir.isEmpty()) "/" else "/?dir=${URLDecoder.decode(currentDir, "UTF-8")}"
+            val redirectUri = if (currentDir.isEmpty()) "/" else "/?dir=${URLEncoder.encode(currentDir, "UTF-8")}"
             val res = newFixedLengthResponse(Response.Status.REDIRECT, "text/html", "Redirecting...")
             res.addHeader("Location", redirectUri)
             return res
@@ -952,7 +970,7 @@ class HrmHttpServer(
             <head>
                 <meta charset="UTF-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <title>HRM Quick Share - ${dir.name.ifEmpty { "Shared Folder" }}</title>
+                <title>HRM Quick Share - ${escapeHtml(dir.name.ifEmpty { "Shared Folder" })}</title>
                 <style>
                     :root {
                         --bg: #121212; --surface: #1E1E1E; --border: #2C2C2E;
@@ -998,7 +1016,7 @@ class HrmHttpServer(
                         </span>
                     </header>
                     <div class="breadcrumb">
-                        📁 <a href="/">Root</a> ${if (relPath != "/") "/ ${relPath.trimStart('/')}" else ""}
+                        📁 <a href="/">Root</a> ${if (relPath != "/") "/ ${escapeHtml(relPath.trimStart('/'))}" else ""}
                     </div>
         """.trimIndent())
 
@@ -1006,7 +1024,7 @@ class HrmHttpServer(
             sb.append("""
                 <div class="upload-card">
                     <h3>⬆️ Upload to this folder</h3>
-                    <form action="/upload?dir=${java.net.URLEncoder.encode(relPath, "UTF-8")}" method="post" enctype="multipart/form-data">
+                    <form action="/upload?dir=${URLEncoder.encode(relPath, "UTF-8")}" method="post" enctype="multipart/form-data">
                         <input type="file" name="file" multiple required />
                         <input type="submit" value="Upload Files" />
                     </form>
@@ -1031,7 +1049,7 @@ class HrmHttpServer(
         if (!isRoot) {
             val parentFile = dir.parentFile?.takeIf { isInsideRoot(it) } ?: rootCanonicalDir
             val parentRel = getRelativePath(parentFile)
-            val parentHref = if (parentRel == "/") "/" else "/?dir=${java.net.URLEncoder.encode(parentRel, "UTF-8")}"
+            val parentHref = if (parentRel == "/") "/" else "/?dir=${URLEncoder.encode(parentRel, "UTF-8")}"
             sb.append("""
                 <tr>
                     <td colspan="4"><a class="file-link" href="$parentHref">📁 <strong>.. (Parent Directory)</strong></a></td>
@@ -1045,11 +1063,11 @@ class HrmHttpServer(
             val icon = if (isDir) "📁" else getFileEmoji(file.name)
             val sizeStr = if (isDir) "—" else formatFileSize(file.length())
             val dateStr = dateFormat.format(Date(file.lastModified()))
-            val href = if (isDir) "/?dir=${java.net.URLEncoder.encode(fileRel, "UTF-8")}" else "/${java.net.URLEncoder.encode(fileRel.trimStart('/'), "UTF-8")}"
+            val href = if (isDir) "/?dir=${URLEncoder.encode(fileRel, "UTF-8")}" else "/${URLEncoder.encode(fileRel.trimStart('/'), "UTF-8")}"
 
             sb.append("""
                 <tr>
-                    <td><a class="file-link" href="$href">$icon ${file.name}</a></td>
+                    <td><a class="file-link" href="$href">$icon ${escapeHtml(file.name)}</a></td>
                     <td>$sizeStr</td>
                     <td>$dateStr</td>
                     <td><a class="btn-dl" href="$href" ${if (!isDir) "download" else ""}>${if (isDir) "Open" else "Download"}</a></td>
@@ -1074,7 +1092,13 @@ class HrmHttpServer(
         return newFixedLengthResponse(Response.Status.OK, "text/html; charset=UTF-8", sb.toString())
     }
 
-    private fun servePinPage(): Response {
+    private fun escapeHtml(text: String): String = text
+        .replace("&", "&amp;")
+        .replace("<", "&lt;")
+        .replace(">", "&gt;")
+        .replace("\"", "&quot;")
+
+    private fun servePinPage(error: String? = null): Response {
         val html = """
             <!DOCTYPE html>
             <html>
@@ -1092,6 +1116,7 @@ class HrmHttpServer(
                 <div class="box">
                     <h2>🔒 Protected Share</h2>
                     <p style="color:#aaa; font-size:0.85rem; margin-top:0.5rem;">Enter the PIN provided on the host device to continue</p>
+                    ${if (error != null) "<p style=\"color:#EF5350; font-size:0.85rem;\">$error</p>" else ""}
                     <form action="/auth" method="post">
                         <input type="password" name="pin" placeholder="••••" required autofocus maxlength="12" />
                         <button type="submit">Unlock Files</button>
@@ -1113,23 +1138,18 @@ class HrmHttpServer(
         }
     }
 
+    /**
+     * Resolves a client path inside the shared root, or null if it escapes it.
+     * NanoHTTPD has already URL-decoded the path. Decoding it again would turn "a+b" into "a b"
+     * and act on the wrong file.
+     */
     internal fun resolveSafeFile(rawPath: String?): File? {
         if (rawPath.isNullOrBlank() || rawPath == "/" || rawPath == ".") {
             return rootCanonicalDir
         }
 
-        val decoded = try {
-            URLDecoder.decode(rawPath, "UTF-8")
-        } catch (_: Exception) {
-            rawPath
-        }.trim()
-
-        if (decoded.isEmpty() || decoded == "/" || decoded == ".") {
-            return rootCanonicalDir
-        }
-
         try {
-            val directFile = File(decoded).canonicalFile
+            val directFile = File(rawPath).canonicalFile
             if (isInsideRoot(directFile)) {
                 return directFile
             }
@@ -1139,7 +1159,7 @@ class HrmHttpServer(
         } catch (_: Exception) {}
 
         try {
-            val cleanRel = decoded.trimStart('/', '\\')
+            val cleanRel = rawPath.trimStart('/', '\\')
             val relativeFile = File(rootCanonicalDir, cleanRel).canonicalFile
             if (isInsideRoot(relativeFile)) {
                 return relativeFile

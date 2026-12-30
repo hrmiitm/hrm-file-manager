@@ -414,4 +414,27 @@ class FileManagerDataTest {
         val finalRepo = ActionLogRepositoryImpl(baseDir = logDir)
         assertEquals(0, finalRepo.getLogs().size)
     }
+
+    @Test
+    fun testListCategoryAndRecentFilesSearchSubfolders() = runBlocking {
+        fun file(path: String, modified: Long) = File(workDir, path).apply {
+            parentFile?.mkdirs()
+            writeText("x")
+            setLastModified(modified)
+        }
+        file("Pictures/Trip/beach.jpg", 3_000_000L)
+        file("DCIM/cat.png", 1_000_000L)
+        file("notes.txt", 2_000_000L)
+        file("Android/data/cache.jpg", 9_000_000L)
+        file(".hidden/secret.jpg", 9_000_000L)
+
+        assertEquals(
+            listOf("beach.jpg", "cat.png"),
+            fileRepo.listCategory(workDir.path, FileCategory.IMAGE, sortOption = SortOption.NAME_ASC).map { it.name }
+        )
+        assertEquals(
+            listOf("beach.jpg", "notes.txt"),
+            fileRepo.recentFiles(workDir.path, limit = 2).map { it.name }
+        )
+    }
 }

@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.hrm.filemanager.HrmApplication
 import com.hrm.filemanager.data.model.ClipboardItem
@@ -128,6 +129,10 @@ class ShareForegroundService : Service() {
             val ip = NetworkUtils.getLocalIpAddress(this)
             val url = "http://$ip:${config.port}"
 
+            // Must happen before anything that can fail: Android kills the app if a started
+            // foreground service never calls startForeground().
+            startForeground(NOTIFICATION_ID, buildNotification(url, config))
+
             server = HrmHttpServer(applicationContext, config) { event ->
                 // Activity event callback
             }.apply {
@@ -149,8 +154,6 @@ class ShareForegroundService : Service() {
                 startTime = System.currentTimeMillis()
             )
 
-            startForeground(NOTIFICATION_ID, buildNotification(url, config))
-
             // Handle auto-stop timer if set
             if (config.autoStopMinutes > 0) {
                 autoStopJob?.cancel()
@@ -163,7 +166,10 @@ class ShareForegroundService : Service() {
             }
         } catch (e: Exception) {
             e.printStackTrace()
-            _shareStatus.value = ShareStatus(isRunning = false)
+            stopServer()
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+            Toast.makeText(this, "Could not start sharing on port ${config.port}: ${e.message}", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -186,6 +192,7 @@ class ShareForegroundService : Service() {
                 lastCapturedClip = cm.primaryClip?.getItemAt(0)?.text?.toString()
                 clipboardListener = ClipboardManager.OnPrimaryClipChangedListener {
                     val clip = cm.primaryClip ?: return@OnPrimaryClipChangedListener
+                    if (clip.description.label == HrmHttpServer.WEB_CLIP_LABEL) return@OnPrimaryClipChangedListener
                     if (clip.itemCount > 0) {
                         val text = clip.getItemAt(0)?.text?.toString()
                         if (!text.isNullOrEmpty() && text != lastCapturedClip) {
@@ -283,6 +290,13 @@ class ShareForegroundService : Service() {
             val manager = getSystemService(NotificationManager::class.java)
             manager?.createNotificationChannel(channel)
         }
+    }
+
+    /** Android 15 limits dataSync services to 6 hours a day and crashes apps that do not stop in time. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        stopServer()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     override fun onDestroy() {

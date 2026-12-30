@@ -103,8 +103,11 @@ file-manager/
         │   │       └── screens/                     # Home, Browser, Analytics, Apps, Trash, Viewers,
         │   │                                        # ClipboardScreen, ActionHistoryScreen
         │   └── res/                             # Android strings, launcher icons, xml configs
-        └── test/kotlin/com/hrm/filemanager/data/
-            └── FileManagerDataTest.kt           # Complete unit test suite (12 test cases)
+        └── test/kotlin/com/hrm/filemanager/
+            ├── data/FileManagerDataTest.kt      # Repository tests (13 test cases)
+            └── server/
+                ├── HrmHttpServerTest.kt         # Server logic tests with mock sessions (10)
+                └── HrmHttpServerWireTest.kt     # Tests over real HTTP: encoding, upload, PIN (11)
 ```
 
 ---
@@ -179,7 +182,7 @@ Whenever modifying repositories (`FileManagerRepository`, `ArchiveManager`, `Rec
 ```bash
 JAVA_HOME=/home/kit/.jdks/jdk-17.0.21+9 ./gradlew testDebugUnitTest
 ```
-Ensure all 12 tests pass without regressions before marking tasks complete.
+Ensure all 34 tests pass without regressions before marking tasks complete.
 
 ---
 

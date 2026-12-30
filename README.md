@@ -5,10 +5,18 @@
 [![Android](https://img.shields.io/badge/Platform-Android_8.0+-3DDC84.svg?style=flat&logo=android)](https://www.android.com/)
 [![Kotlin](https://img.shields.io/badge/Language-Kotlin_2.0.21-7F52FF.svg?style=flat&logo=kotlin)](https://kotlinlang.org/)
 [![Compose](https://img.shields.io/badge/UI-Jetpack_Compose_Material_3-4285F4.svg?style=flat&logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
-[![Tests](https://img.shields.io/badge/Unit_Tests-12%2F12_Passing-brightgreen.svg?style=flat)](app/src/test/kotlin/com/hrm/filemanager/data/)
+[![Tests](https://img.shields.io/badge/Unit_Tests-34%2F34_Passing-brightgreen.svg?style=flat)](app/src/test/kotlin/com/hrm/filemanager/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=flat)](LICENSE)
 
 ---
+
+## Screenshots
+
+![Android app: home, images, analytics, active share, dark mode](docs/screenshots/android-app.png)
+
+![Web Manager](docs/screenshots/web-pictures.jpg)
+
+![Shared clipboard in the Web Manager](docs/screenshots/web-clipboard.jpg)
 
 ## 🌟 Key Features
 

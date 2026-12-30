@@ -81,6 +81,7 @@ import com.hrm.filemanager.ui.theme.CategoryDoc
 import com.hrm.filemanager.ui.theme.CategoryImage
 import com.hrm.filemanager.ui.theme.CategoryVideo
 import com.hrm.filemanager.ui.theme.SuccessGreen
+import java.io.File
 
 data class CategoryItem(
     val title: String,
@@ -112,7 +113,7 @@ fun HomeScreen(
     LaunchedEffect(Unit) {
         volumes = repository.getStorageVolumes(context)
         val defaultRoot = volumes.firstOrNull()?.path ?: "/storage/emulated/0"
-        recentFiles = repository.listFiles(defaultRoot).take(10)
+        recentFiles = repository.recentFiles(defaultRoot, limit = 10)
     }
 
     val defaultRoot = volumes.firstOrNull()?.path ?: "/storage/emulated/0"
@@ -399,7 +400,7 @@ fun HomeScreen(
             items(recentFiles) { file ->
                 Card(
                     onClick = {
-                        if (file.isDirectory) onNavigateToBrowser(file.path, null)
+                        onNavigateToBrowser(File(file.path).parent ?: defaultRoot, null)
                     },
                     shape = RoundedCornerShape(10.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

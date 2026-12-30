@@ -14,7 +14,6 @@ import org.junit.rules.TemporaryFolder
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.InputStream
-import java.net.URLEncoder
 
 class HrmHttpServerTest {
 
@@ -83,18 +82,18 @@ class HrmHttpServerTest {
     }
 
     @Test
-    fun testResolveSafeFile_urlDecoding() {
+    fun testResolveSafeFile_pathIsTakenLiterally() {
         val config = ShareConfig(rootPath = rootDir.absolutePath)
         val server = HrmHttpServer(config = config)
 
         val spaceDir = File(rootDir, "Space Dir").apply { mkdirs() }
         val spaceFile = File(spaceDir, "space file.txt").apply { writeText("space") }
 
-        val encodedRel = "/Space%20Dir/space%20file.txt"
-        assertEquals(spaceFile.canonicalFile, server.resolveSafeFile(encodedRel))
+        assertEquals(spaceFile.canonicalFile, server.resolveSafeFile("/Space Dir/space file.txt"))
 
-        val encodedAbs = URLEncoder.encode(spaceFile.absolutePath, "UTF-8")
-        assertEquals(spaceFile.canonicalFile, server.resolveSafeFile(encodedAbs))
+        // NanoHTTPD has already decoded the path, so '+' and '%' here are part of the name.
+        assertEquals("space+file.txt", server.resolveSafeFile("/Space Dir/space+file.txt")?.name)
+        assertEquals("space%20file.txt", server.resolveSafeFile("/Space Dir/space%20file.txt")?.name)
     }
 
     @Test

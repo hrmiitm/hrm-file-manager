@@ -50,6 +50,21 @@ interface FileManagerRepository {
     ): List<FileItem>
 
     /**
+     * Lists the files of one category anywhere below rootPath, skipping hidden files and `Android/`.
+     */
+    suspend fun listCategory(
+        rootPath: String,
+        category: FileCategory,
+        showHidden: Boolean = false,
+        sortOption: SortOption = SortOption.DATE_DESC
+    ): List<FileItem>
+
+    /**
+     * Returns the most recently modified files below rootPath, newest first.
+     */
+    suspend fun recentFiles(rootPath: String, limit: Int = 10): List<FileItem>
+
+    /**
      * Copies files or directories with streaming I/O and real-time progress updates.
      */
     fun copyFiles(sourcePaths: List<String>, targetDir: String): Flow<OperationProgress>
@@ -288,7 +303,41 @@ class FileManagerRepositoryImpl(
             items = items.filter { it.fileCategory == categoryFilter || it.isDirectory }
         }
 
-        val sorted = when (sortOption) {
+        sortItems(items, sortOption)
+    }
+
+    override suspend fun listCategory(
+        rootPath: String,
+        category: FileCategory,
+        showHidden: Boolean,
+        sortOption: SortOption
+    ): List<FileItem> = withContext(Dispatchers.IO) {
+        val items = walkUserFiles(File(rootPath), showHidden)
+            .map { FileItem.fromFile(it) }
+            .filter { it.fileCategory == category }
+            .toList()
+        sortItems(items, sortOption)
+    }
+
+    override suspend fun recentFiles(rootPath: String, limit: Int): List<FileItem> = withContext(Dispatchers.IO) {
+        // Read each timestamp once: a file changing mid-sort would otherwise break the comparator.
+        walkUserFiles(File(rootPath), showHidden = false)
+            .map { it to it.lastModified() }
+            .sortedByDescending { it.second }
+            .take(limit)
+            .map { FileItem.fromFile(it.first) }
+            .toList()
+    }
+
+    private fun walkUserFiles(root: File, showHidden: Boolean): Sequence<File> {
+        val appData = File(root, "Android")
+        return root.walkTopDown()
+            .onEnter { it == root || (it != appData && it.name != ".hrm_trash" && (showHidden || !it.name.startsWith("."))) }
+            .filter { it.isFile && (showHidden || !it.name.startsWith(".")) }
+    }
+
+    private fun sortItems(items: List<FileItem>, sortOption: SortOption): List<FileItem> =
+        when (sortOption) {
             SortOption.NAME_ASC -> items.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase(Locale.ROOT) }))
             SortOption.NAME_DESC -> items.sortedWith(compareBy<FileItem> { !it.isDirectory }.thenByDescending { it.name.lowercase(Locale.ROOT) })
             SortOption.DATE_ASC -> items.sortedWith(compareBy({ !it.isDirectory }, { it.lastModified }))
@@ -298,8 +347,6 @@ class FileManagerRepositoryImpl(
             SortOption.TYPE_ASC -> items.sortedWith(compareBy({ !it.isDirectory }, { it.extension.lowercase(Locale.ROOT) }, { it.name.lowercase(Locale.ROOT) }))
             SortOption.TYPE_DESC -> items.sortedWith(compareBy<FileItem> { !it.isDirectory }.thenByDescending { it.extension.lowercase(Locale.ROOT) }.thenBy { it.name.lowercase(Locale.ROOT) })
         }
-        sorted
-    }
 
     override fun copyFiles(sourcePaths: List<String>, targetDir: String): Flow<OperationProgress> = flow {
         emit(OperationProgress.Running("Preparing copy...", 0, sourcePaths.size, 0L, 0L, 0f))

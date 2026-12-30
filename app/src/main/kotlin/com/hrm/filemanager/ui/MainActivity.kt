@@ -50,9 +50,9 @@ import com.hrm.filemanager.ui.screens.RecycleBinScreen
 import com.hrm.filemanager.ui.screens.SearchScreen
 import com.hrm.filemanager.ui.screens.StorageAnalyticsScreen
 import com.hrm.filemanager.ui.screens.TextEditorScreen
+import com.hrm.filemanager.ui.screens.isEditableText
+import com.hrm.filemanager.ui.screens.openWithExternalApp
 import com.hrm.filemanager.ui.theme.HRMTheme
-import java.net.URLDecoder
-import java.net.URLEncoder
 
 class MainActivity : ComponentActivity() {
 
@@ -127,12 +127,12 @@ class MainActivity : ComponentActivity() {
                     repository = fileRepository,
                     shareStatus = shareStatus,
                     onNavigateToBrowser = { path, category ->
-                        val encodedPath = URLEncoder.encode(path, "UTF-8")
+                        val encodedPath = Uri.encode(path)
                         val catParam = category?.name ?: ""
                         navController.navigate("browser?path=$encodedPath&category=$catParam")
                     },
                     onNavigateToAnalytics = { path ->
-                        val encoded = URLEncoder.encode(path, "UTF-8")
+                        val encoded = Uri.encode(path)
                         navController.navigate("analytics?path=$encoded")
                     },
                     onNavigateToAppManager = {
@@ -143,7 +143,7 @@ class MainActivity : ComponentActivity() {
                     },
                     onNavigateToSearch = {
                         val defaultRoot = fileRepository.getStorageVolumes(this@MainActivity).firstOrNull()?.path ?: "/storage/emulated/0"
-                        val encoded = URLEncoder.encode(defaultRoot, "UTF-8")
+                        val encoded = Uri.encode(defaultRoot)
                         navController.navigate("search?root=$encoded")
                     },
                     onNavigateToClipboard = {
@@ -171,8 +171,7 @@ class MainActivity : ComponentActivity() {
                     navArgument("category") { type = NavType.StringType; defaultValue = "" }
                 )
             ) { backStackEntry ->
-                val rawPath = backStackEntry.arguments?.getString("path") ?: "/storage/emulated/0"
-                val path = try { URLDecoder.decode(rawPath, "UTF-8") } catch (_: Exception) { rawPath }
+                val path = backStackEntry.arguments?.getString("path") ?: "/storage/emulated/0"
                 val catStr = backStackEntry.arguments?.getString("category") ?: ""
                 val category = if (catStr.isNotEmpty()) FileCategory.valueOf(catStr) else null
 
@@ -185,11 +184,11 @@ class MainActivity : ComponentActivity() {
                     shareStatus = shareStatus,
                     onNavigateBack = { navController.popBackStack() },
                     onViewImage = { imgPath ->
-                        val encoded = URLEncoder.encode(imgPath, "UTF-8")
+                        val encoded = Uri.encode(imgPath)
                         navController.navigate("image_viewer?path=$encoded")
                     },
                     onEditText = { txtPath ->
-                        val encoded = URLEncoder.encode(txtPath, "UTF-8")
+                        val encoded = Uri.encode(txtPath)
                         navController.navigate("text_editor?path=$encoded")
                     },
                     onRequestQuickShare = { targetPath ->
@@ -205,8 +204,7 @@ class MainActivity : ComponentActivity() {
                 route = "analytics?path={path}",
                 arguments = listOf(navArgument("path") { type = NavType.StringType; defaultValue = "/storage/emulated/0" })
             ) { backStackEntry ->
-                val rawPath = backStackEntry.arguments?.getString("path") ?: "/storage/emulated/0"
-                val path = try { URLDecoder.decode(rawPath, "UTF-8") } catch (_: Exception) { rawPath }
+                val path = backStackEntry.arguments?.getString("path") ?: "/storage/emulated/0"
 
                 StorageAnalyticsScreen(
                     rootPath = path,
@@ -234,8 +232,7 @@ class MainActivity : ComponentActivity() {
                 route = "image_viewer?path={path}",
                 arguments = listOf(navArgument("path") { type = NavType.StringType })
             ) { backStackEntry ->
-                val rawPath = backStackEntry.arguments?.getString("path") ?: ""
-                val path = try { URLDecoder.decode(rawPath, "UTF-8") } catch (_: Exception) { rawPath }
+                val path = backStackEntry.arguments?.getString("path") ?: ""
 
                 ImageViewerScreen(
                     filePath = path,
@@ -247,8 +244,7 @@ class MainActivity : ComponentActivity() {
                 route = "text_editor?path={path}",
                 arguments = listOf(navArgument("path") { type = NavType.StringType })
             ) { backStackEntry ->
-                val rawPath = backStackEntry.arguments?.getString("path") ?: ""
-                val path = try { URLDecoder.decode(rawPath, "UTF-8") } catch (_: Exception) { rawPath }
+                val path = backStackEntry.arguments?.getString("path") ?: ""
 
                 TextEditorScreen(
                     filePath = path,
@@ -261,8 +257,7 @@ class MainActivity : ComponentActivity() {
                 route = "search?root={root}",
                 arguments = listOf(navArgument("root") { type = NavType.StringType; defaultValue = "/storage/emulated/0" })
             ) { backStackEntry ->
-                val rawRoot = backStackEntry.arguments?.getString("root") ?: "/storage/emulated/0"
-                val root = try { URLDecoder.decode(rawRoot, "UTF-8") } catch (_: Exception) { rawRoot }
+                val root = backStackEntry.arguments?.getString("root") ?: "/storage/emulated/0"
 
                 SearchScreen(
                     rootPath = root,
@@ -270,14 +265,16 @@ class MainActivity : ComponentActivity() {
                     onNavigateBack = { navController.popBackStack() },
                     onFileSelected = { fileItem ->
                         if (fileItem.isDirectory) {
-                            val encoded = URLEncoder.encode(fileItem.path, "UTF-8")
+                            val encoded = Uri.encode(fileItem.path)
                             navController.navigate("browser?path=$encoded")
                         } else if (fileItem.fileCategory == FileCategory.IMAGE) {
-                            val encoded = URLEncoder.encode(fileItem.path, "UTF-8")
+                            val encoded = Uri.encode(fileItem.path)
                             navController.navigate("image_viewer?path=$encoded")
-                        } else if (fileItem.fileCategory == FileCategory.CODE || fileItem.fileCategory == FileCategory.DOCUMENT) {
-                            val encoded = URLEncoder.encode(fileItem.path, "UTF-8")
+                        } else if (isEditableText(fileItem)) {
+                            val encoded = Uri.encode(fileItem.path)
                             navController.navigate("text_editor?path=$encoded")
+                        } else {
+                            openWithExternalApp(this@MainActivity, fileItem.path)
                         }
                     }
                 )
