@@ -25,7 +25,10 @@ Welcome to the **HRM File Manager** codebase. This guide is written for autonomo
    - Real-time 4-second auto-sync polling loop.
    - Enforced **500 KB large-clip safety threshold** with confirmation modals.
    - Persistent storage (`clipboard_history.json`) on disk.
-4. **Action & Transfer Audit History**:
+4. **SFTP Share (Port 8022)**: Phone storage as a folder in Dolphin or GNOME Files (`server/sftp/`, Apache MINA SSHD).
+5. **Phone Screen**: Live picture (MediaProjection + WebRTC) and control (accessibility service) from the laptop's browser (`remote/`, `control/`, `webapp/remote.*`).
+6. **AI Agents (MCP)**: `/mcp` lets agents see and use the phone and its files (`mcp/`).
+7. **Action & Transfer Audit History**:
    - Real-time logging of file downloads, uploads, deletions, renames, ZIP operations, and clipboard syncs.
    - Dedicated screens in Android (`ActionHistoryScreen`) and Web Manager (`#activityModal`).
    - Persistent storage (`action_history.json`).
@@ -43,6 +46,8 @@ Welcome to the **HRM File Manager** codebase. This guide is written for autonomo
 | **Build System** | Gradle 8.10.2, Android Gradle Plugin (AGP) 8.7.2 |
 | **Java Requirement** | OpenJDK 17 (e.g. `/home/kit/.jdks/jdk-17.0.21+9`) |
 | **Embedded Server** | NanoHTTPD 2.3.1 (wrapped in an Android Foreground Service) |
+| **SFTP** | Apache MINA SSHD 2.21.0 |
+| **Live Screen** | WebRTC (`io.github.webrtc-sdk:android` 150.7871.10) |
 | **QR Code Engine** | ZXing Core 3.5.3 |
 | **Image Loading** | Coil Compose 2.7.0 |
 | **Media Playback** | Media3 ExoPlayer 1.5.0 |
@@ -91,11 +96,19 @@ file-manager/
         │   │   │       ├── AppManagerRepository.kt      # Installed apps query & APK backup
         │   │   │       ├── ClipboardRepository.kt       # Persistent JSON clipboard history
         │   │   │       └── ActionLogRepository.kt       # Persistent JSON audit logging
+        │   │   │   ├── ZipTools.kt                  # List, stream, extract, create ZIPs (used by web and phone)
+        │   │   │   └── ClipMedia.kt                 # Image and file clips: preview, copy, save
         │   │   ├── server/
         │   │   │   ├── HrmHttpServer.kt             # NanoHTTPD server & REST API router
+        │   │   │   ├── FileJobs.kt                  # Background extract/compress with progress and cancel
+        │   │   │   ├── Thumbnails.kt                # Cached thumbnails for /api/thumb
         │   │   │   ├── ShareForegroundService.kt    # Sticky foreground service, WiFi/Wake locks
         │   │   │   ├── ShareConfig.kt               # Server configuration (mode, port, PIN, timer)
         │   │   │   └── NetworkUtils.kt              # Local IP address & Wi-Fi state helpers
+        │   │   ├── server/sftp/                     # SFTP server, its settings and foreground service
+        │   │   ├── remote/                          # Screen capture, WebRTC, pairing, /api/remote/*
+        │   │   ├── control/                         # Accessibility service and its internal interface (AIDL)
+        │   │   ├── mcp/                             # MCP server, agent tools, blocked apps, approvals
         │   │   └── ui/
         │   │       ├── MainActivity.kt              # Main entry, Navigation host, active share state
         │   │       ├── theme/                       # Color.kt, Theme.kt, Type.kt
@@ -105,9 +118,10 @@ file-manager/
         │   └── res/                             # Android strings, launcher icons, xml configs
         └── test/kotlin/com/hrm/filemanager/
             ├── data/FileManagerDataTest.kt      # Repository tests (13 test cases)
+            ├── data/ZipToolsTest.kt             # ZIP safety, extracting, cancelling (5)
             └── server/
                 ├── HrmHttpServerTest.kt         # Server logic tests with mock sessions (10)
-                └── HrmHttpServerWireTest.kt     # Tests over real HTTP: encoding, upload, PIN (11)
+                └── HrmHttpServerWireTest.kt     # Tests over real HTTP: ranges, upload, ZIP, PIN, cross-site
 ```
 
 ---
@@ -172,17 +186,36 @@ When HTTP file sharing is running, [`ShareForegroundService.kt`](file:///home/ki
 - A `WifiManager.WifiLock` (`WIFI_MODE_FULL_HIGH_PERF`).
 Agents modifying the server or service lifecycle must ensure locks are acquired on start and safely released on stop.
 
-### Rule 6: Composable Function Scoping
+### Rule 6: No Cross-Site Access to the Embedded Server
+`HrmHttpServer.isFromOwnPage` refuses requests from other websites (`Origin`) and from public domain names (`Host`).
+**Never** add `Access-Control-Allow-Origin` headers: any page open on the same Wi-Fi could then read the phone's files.
+
+### Rule 7: Large Files and Existing Files
+- Files can be many GB: stream them (`serveFile`, `receiveRawUpload`), never read one whole into memory.
+- Nothing may replace an existing file silently: use `File.freeName()` for new files and refuse a rename onto one.
+- The web page is served over plain `http`, so `navigator.clipboard` is missing on other devices: use `copyText()`.
+
+### Rule 8: One APK
+Everything must work from this one APK, with nothing to install on the phone or the laptop besides it. File sharing, SFTP and screen viewing must keep working without the accessibility service.
+
+### Rule 9: Control and Agent Safety
+- `ILiveControl` (live touch, unlock keypad) is only for browsers approved on the phone. The MCP code must never use it: agents may not unlock the phone.
+- The unlock digits go only over the encrypted WebRTC data channel and are never stored or logged.
+- Check blocked apps, switches and approvals on the phone at the moment of each action, not only when it was requested.
+- Text from the screen or from files goes inside the untrusted-data marks of an MCP result.
+- Never accept Android's screen capture question on the user's behalf.
+
+### Rule 10: Composable Function Scoping
 Remember that in Jetpack Compose Material 3:
 - Getters like `MaterialTheme.colorScheme` are composable functions.
 - Any helper function or lambda reading `MaterialTheme` colors directly must be annotated with `@Composable`.
 
-### Rule 7: Test-Driven Integrity
+### Rule 11: Test-Driven Integrity
 Whenever modifying repositories (`FileManagerRepository`, `ArchiveManager`, `RecycleBinManager`, `StorageAnalyticsRepository`, `ClipboardRepository`, `ActionLogRepository`), run:
 ```bash
 JAVA_HOME=/home/kit/.jdks/jdk-17.0.21+9 ./gradlew testDebugUnitTest
 ```
-Ensure all 34 tests pass without regressions before marking tasks complete.
+Ensure all 191 tests pass without regressions before marking tasks complete.
 
 ---
 
@@ -197,9 +230,15 @@ The embedded NanoHTTPD server in `HrmHttpServer.kt` handles the following endpoi
 | `POST` | `/api/auth` | Body: `{ "pin": "..." }` | Validates session PIN when PIN protection is enabled |
 | `GET` | `/api/ls` | `path=<absolute_path>` | Returns JSON array of file/folder metadata in directory |
 | `GET` | `/api/download` | `path=<file_path>` | Downloads file with `Content-Disposition: attachment` |
-| `GET` | `/api/preview` | `path=<file_path>` | Inline stream for images, video, audio, text with appropriate MIME |
+| `GET` | `/api/preview` | `path=<file_path>`, `Range` header | Inline stream; every media, PDF and text preview uses it |
+| `GET` | `/api/thumb` | `path=<file_path>` | WebP thumbnail of an image or video, 404 if there is none |
+| `GET` | `/api/archive` | `path=<zip>`, `folder=<path in zip>` | Lists one folder of a ZIP |
+| `GET` | `/api/archive/file` | `path=<zip>`, `entry=<path in zip>`, `download=1` | Streams one file out of a ZIP, with `Range` |
+| `POST` | `/api/extract` | Body: `{ "path", "entries"? }` | Starts extracting; returns `{ "job" }` |
+| `POST` | `/api/compress` | Body: `{ "paths", "name" }` | Starts creating a ZIP; returns `{ "job" }` |
+| `GET`, `DELETE` | `/api/job` | `id=<job>` | Progress of a job / cancels it |
 | `GET` | `/api/zip` | `path=<dir_path>` | Streams live ZIP archive of the entire folder |
-| `POST` | `/api/upload` | Multipart form (`path`, `files[]`) | Uploads files (requires `Full Access` permission) |
+| `POST` | `/api/upload` | `path`, `name`, raw body; or a multipart form | Saves one file (requires `Full Access`); an existing file is never replaced |
 | `POST` | `/api/mkdir` | Body: `{ "path": "..." }` | Creates new directory |
 | `DELETE`| `/api/delete` | `path=<file_or_dir_path>` | Deletes file or directory |
 | `POST` | `/api/rename` | Body: `{ "from": "...", "to": "..." }`| Renames file or directory |
@@ -207,6 +246,11 @@ The embedded NanoHTTPD server in `HrmHttpServer.kt` handles the following endpoi
 | `POST` | `/api/clipboard` | Body: `{ "type", "content", "fileName", "sizeBytes" }` | Broadcasts new clip to device and LAN |
 | `DELETE`| `/api/clipboard` | `id=<item_id>` or `all=true` | Deletes specific clip or clears entire clipboard history |
 | `GET` | `/api/activity` | — | Retrieves JSON array of action & transfer audit logs |
+| `GET` | `/api/events` | `since`, `poll=1` | Live updates as server-sent events; publish with `EventHub.publish(type, json)` |
+| `GET` | `/api/shared` | `id`, `thumb=1`, `download=1` | A screenshot or file sent from the phone |
+| | `/api/remote/*` | — | State, pairing and WebRTC offer of the phone screen (`RemoteApi.kt`) |
+| `POST` | `/mcp` | JSON-RPC, `Authorization: Bearer` | MCP server (`McpEndpoint.kt`); `/mcp/setup` shows the setup lines, `/mcp/file/<token>` is a one-time file link |
+| `DELETE` | `/api/activity` | — | Clears the audit logs |
 
 ---
 

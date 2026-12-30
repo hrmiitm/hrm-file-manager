@@ -11,5 +11,9 @@
     <string name="analytics">Analytics</string>
     <string name="app_manager">App Manager</string>
     <string name="settings">Settings</string>
+    <string name="accessibility_summary">Control this phone from your computer</string>
+    <string name="accessibility_description">Only needed for remote control. It lets you tap, swipe, type and see this phone\'s screen from your own computer, and lets an AI agent do so if you allow one. It does nothing until you switch on remote control in HRM File Manager, and nothing is sent over the internet by this app. Sharing files works without it.</string>
+    <string name="send_to_laptop">Send to laptop</string>
+    <string name="send_clipboard">Send clipboard</string>
 </resources>
 

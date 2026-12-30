@@ -27,6 +27,10 @@ class ClipboardRepositoryImpl(
     private val baseDir: File? = null
 ) : ClipboardRepository {
 
+    companion object {
+        private const val MAX_TOTAL_CHARS = 20L * 1024 * 1024
+    }
+
     constructor(context: Context) : this(context = context, baseDir = null)
 
     private val mutex = Mutex()
@@ -57,7 +61,8 @@ class ClipboardRepositoryImpl(
                             sizeBytes = obj.optLong("sizeBytes", 0L),
                             timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
                             source = obj.optString("source", "device"),
-                            fileName = if (obj.has("fileName") && !obj.isNull("fileName")) obj.getString("fileName") else null
+                            fileName = if (obj.has("fileName") && !obj.isNull("fileName")) obj.getString("fileName") else null,
+                            path = obj.optString("path").ifEmpty { null }
                         )
                     )
                 }
@@ -80,6 +85,7 @@ class ClipboardRepositoryImpl(
                     put("timestamp", item.timestamp)
                     put("source", item.source)
                     put("fileName", item.fileName)
+                    put("path", item.path)
                 }
                 array.put(obj)
             }
@@ -101,8 +107,12 @@ class ClipboardRepositoryImpl(
             val current = _clipboardHistory.value.toMutableList()
             // Add new items at the top
             current.add(0, item)
-            // Limit history to 100 entries
-            val trimmed = current.take(100)
+            // Limit history to 100 entries, and drop the oldest when images and files pile up in memory
+            var total = 0L
+            val trimmed = current.take(100).filterIndexed { index, clip ->
+                total += clip.content.length
+                index == 0 || total <= MAX_TOTAL_CHARS
+            }
             _clipboardHistory.value = trimmed
             saveToDiskLocked(trimmed)
             item

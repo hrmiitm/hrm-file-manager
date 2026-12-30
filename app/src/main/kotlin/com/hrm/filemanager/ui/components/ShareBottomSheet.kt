@@ -9,8 +9,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Public
@@ -75,6 +77,7 @@ fun ShareBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp, vertical = 16.dp)
         ) {
             Text(
@@ -157,6 +160,10 @@ fun ShareBottomSheet(
                 )
             }
 
+            if (selectedMode == ShareMode.WEB_MANAGER) {
+                ScreenshotSwitch(selectedAccessMode, targetPath, Modifier.padding(top = 12.dp))
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
 
             // Port & PIN
@@ -179,7 +186,7 @@ fun ShareBottomSheet(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("Require PIN", style = MaterialTheme.typography.bodyMedium)
-                        Switch(checked = enablePin, onCheckedChange = { enablePin = it })
+                        Switch(checked = enablePin, onCheckedChange = { enablePin = it }, colors = clearSwitchColors())
                     }
                     if (enablePin) {
                         OutlinedTextField(

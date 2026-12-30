@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -35,8 +36,10 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.SdCard
+import androidx.compose.material.icons.filled.ScreenShare
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SmartToy
 import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.VideoFile
 import androidx.compose.material.icons.filled.Warning
@@ -102,6 +105,9 @@ fun HomeScreen(
     onNavigateToSearch: () -> Unit,
     onNavigateToClipboard: () -> Unit = {},
     onNavigateToActionHistory: () -> Unit = {},
+    onNavigateToAgents: () -> Unit = {},
+    onNavigateToSftp: () -> Unit = {},
+    onNavigateToRemote: () -> Unit = {},
     onRequestQuickShare: (path: String) -> Unit,
     onRequestWebManager: (path: String) -> Unit,
     onViewActiveShare: () -> Unit
@@ -388,6 +394,36 @@ fun HomeScreen(
                         onClick = onNavigateToActionHistory,
                         modifier = Modifier.weight(1f)
                     )
+                    ToolButton(
+                        title = "SFTP Share",
+                        icon = Icons.Default.Computer,
+                        color = SuccessGreen,
+                        onClick = onNavigateToSftp,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ToolButton(
+                        title = "AI Agents",
+                        icon = Icons.Default.SmartToy,
+                        color = CategoryVideo,
+                        onClick = onNavigateToAgents,
+                        modifier = Modifier.weight(1f)
+                    )
+                    ToolButton(
+                        title = "Remote Control",
+                        icon = Icons.Default.ScreenShare,
+                        color = SuccessGreen,
+                        onClick = onNavigateToRemote,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
 

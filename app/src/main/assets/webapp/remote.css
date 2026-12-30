@@ -1,0 +1,143 @@
+/* Page for seeing and using the phone's screen. Colours and buttons come from style.css. */
+body { display: flex; flex-direction: column; }
+
+.remote-bar .svg-icon, .remote-keys .svg-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.remote-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.35rem 0.75rem;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border-regular);
+}
+.remote-bar .btn-icon, .remote-keys .btn-icon { display: inline-flex; align-items: center; justify-content: center; }
+.remote-bar .btn-icon[aria-pressed="true"] { background: var(--color-primary-light); color: var(--color-primary); }
+.remote-title { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.remote-title span { font-size: 13px; color: var(--text-muted); white-space: nowrap; }
+.remote-numbers { margin-left: auto; font-size: 13px; color: var(--text-secondary); white-space: nowrap; }
+.remote-tools { display: flex; align-items: center; gap: 0.35rem; }
+.remote-tools select, .remote-card input, .remote-unlock input {
+  min-height: 34px;
+  padding: 0.3rem 0.6rem;
+  color: var(--text-main);
+  background: var(--bg-surface-elevated);
+  border: 1px solid var(--border-regular);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: 14px;
+}
+
+.remote-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 0.4rem 1rem;
+  font-size: 14px;
+  background: var(--color-amber-bg);
+}
+
+.remote-stage { position: relative; flex: 1; min-height: 0; overflow: hidden; background: var(--bg-app); }
+.remote-screen {
+  position: absolute;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  background: #000;
+  box-shadow: var(--shadow-lg);
+}
+.remote-screen video, .remote-screen img { position: absolute; display: block; max-width: none; }
+.remote-screen svg { position: absolute; fill: #fff; }
+/* Takes the keyboard, including input methods that show their suggestions at the cursor. */
+.remote-screen textarea {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 1px;
+  height: 1em;
+  opacity: 0;
+  border: 0;
+  resize: none;
+  pointer-events: none;
+}
+
+.remote-card, .remote-unlock {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  width: min(440px, calc(100% - 2rem));
+  padding: 1.75rem;
+  text-align: center;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-regular);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-xl);
+}
+.remote-card h1 { font-size: 1.25rem; }
+.remote-card p { color: var(--text-secondary); }
+.remote-card form, .remote-unlock form { display: flex; gap: 0.5rem; }
+.remote-card .remote-code { font-size: 3rem; line-height: 1; letter-spacing: 0.3rem; color: var(--text-main); }
+
+.remote-unlock { left: auto; right: 1rem; width: 270px; transform: translateY(-50%); }
+.remote-keypad { display: grid; grid-template-columns: repeat(3, 64px); gap: 0.5rem; }
+.remote-keypad button {
+  height: 52px;
+  font-size: 1.25rem;
+  color: var(--text-main);
+  background: var(--bg-surface-elevated);
+  border-radius: var(--radius-md);
+}
+.remote-keypad button:hover { background: var(--bg-surface-hover); }
+
+.remote-drop {
+  position: absolute;
+  inset: 0.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.25rem;
+  background: var(--bg-glass);
+  border: 2px dashed var(--color-primary);
+  border-radius: var(--radius-lg);
+  pointer-events: none;
+}
+.remote-uploads {
+  position: absolute;
+  left: 1rem;
+  bottom: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: calc(100% - 2rem);
+  padding: 0.6rem 0.9rem;
+  font-size: 14px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-regular);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+}
+
+.remote-keys {
+  display: flex;
+  justify-content: center;
+  gap: 0.75rem;
+  padding: 0.25rem;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-regular);
+}
+
+@media (max-width: 700px) {
+  .remote-numbers { display: none; }
+  .remote-tools { margin-left: auto; }
+}

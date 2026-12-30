@@ -1,8 +1,11 @@
 package com.hrm.filemanager.ui.screens
 
+import android.app.StatusBarManager
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
+import android.os.Build
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -62,10 +67,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Save
+import com.hrm.filemanager.R
+import com.hrm.filemanager.data.ClipMedia
+import com.hrm.filemanager.server.HrmHttpServer
 import com.hrm.filemanager.data.model.ClipboardItem
 import com.hrm.filemanager.data.model.ClipboardType
 import com.hrm.filemanager.data.model.StorageVolumeInfo
 import com.hrm.filemanager.data.repository.ClipboardRepository
+import com.hrm.filemanager.ui.send.SendClipboardTile
 import com.hrm.filemanager.ui.theme.AccentOrange
 import com.hrm.filemanager.ui.theme.SuccessGreen
 import kotlinx.coroutines.launch
@@ -113,11 +127,7 @@ fun ClipboardScreen(
                             val text = clip.getItemAt(0).text?.toString() ?: ""
                             if (text.isNotBlank()) {
                                 inputText = text
-                                val newItem = ClipboardItem(
-                                    type = ClipboardType.TEXT,
-                                    content = text,
-                                    source = "device"
-                                )
+                                val newItem = ClipboardItem.fromDeviceText(text)
                                 addClipSafely(newItem)
                             } else {
                                 Toast.makeText(context, "System clipboard is empty", Toast.LENGTH_SHORT).show()
@@ -193,11 +203,7 @@ fun ClipboardScreen(
                             Button(
                                 onClick = {
                                     if (inputText.isNotBlank()) {
-                                        val item = ClipboardItem(
-                                            type = ClipboardType.TEXT,
-                                            content = inputText,
-                                            source = "device"
-                                        )
+                                        val item = ClipboardItem.fromDeviceText(inputText)
                                         addClipSafely(item)
                                         inputText = ""
                                     }
@@ -210,6 +216,7 @@ fun ClipboardScreen(
                             }
                         }
                     }
+                    AddTileButton()
                 }
             }
 
@@ -263,7 +270,11 @@ fun ClipboardScreen(
                     }
                 }
             } else {
+                // A new clip goes on top, which is out of view unless the list follows it.
+                val listState = rememberLazyListState()
+                LaunchedEffect(history.first().id) { listState.animateScrollToItem(0) }
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.weight(1f)
@@ -319,11 +330,33 @@ fun ClipboardScreen(
                                 Spacer(modifier = Modifier.height(8.dp))
 
                                 // Content preview
-                                if (item.type == ClipboardType.IMAGE) {
+                                if (item.type == ClipboardType.IMAGE || item.type == ClipboardType.FILE) {
+                                    val image = remember(item.id) {
+                                        if (item.type == ClipboardType.IMAGE) ClipMedia.preview(item)?.asImageBitmap() else null
+                                    }
+                                    if (image != null) {
+                                        Image(
+                                            bitmap = image,
+                                            contentDescription = item.fileName ?: "Shared image",
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = 180.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                    }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(Icons.Default.Image, contentDescription = null, tint = SuccessGreen)
+                                        Icon(
+                                            if (item.type == ClipboardType.IMAGE) Icons.Default.Image else Icons.Default.Description,
+                                            contentDescription = null,
+                                            tint = SuccessGreen
+                                        )
                                         Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Image Clip (${item.formattedSize})", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                        Text(
+                                            item.fileName ?: if (item.type == ClipboardType.IMAGE) "Image" else "File",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            fontWeight = FontWeight.Medium
+                                        )
                                     }
                                 } else {
                                     Text(
@@ -342,11 +375,35 @@ fun ClipboardScreen(
                                     horizontalArrangement = Arrangement.End,
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
-                                    OutlinedButton(
+                                    // A clip with a path is already a file in the Download folder.
+                                    if (item.path == null && (item.type == ClipboardType.IMAGE || item.type == ClipboardType.FILE)) {
+                                        OutlinedButton(
+                                            onClick = {
+                                                val saved = try { ClipMedia.saveToDownloads(item) } catch (_: Exception) { null }
+                                                Toast.makeText(
+                                                    context,
+                                                    if (saved != null) "Saved to Download/${saved.name}" else "Could not save this clip",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                            },
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                                        ) {
+                                            Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text("Save")
+                                        }
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                    }
+
+                                    if (item.type != ClipboardType.FILE) OutlinedButton(
                                         onClick = {
                                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                            cm.setPrimaryClip(ClipData.newPlainText("HRM Clipboard", item.content))
-                                            Toast.makeText(context, "Copied to Android clipboard", Toast.LENGTH_SHORT).show()
+                                            // The label marks it as already shared, so it is not captured again.
+                                            val label = HrmHttpServer.WEB_CLIP_LABEL
+                                            val clip = if (item.type == ClipboardType.IMAGE) ClipMedia.imageClip(context, item, label)
+                                            else ClipData.newPlainText(label, item.content)
+                                            if (clip != null) cm.setPrimaryClip(clip)
+                                            Toast.makeText(context, if (clip != null) "Copied to Android clipboard" else "Could not copy this clip", Toast.LENGTH_SHORT).show()
                                         },
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                                     ) {
@@ -440,3 +497,27 @@ fun ClipboardScreen(
     }
 }
 
+/** Offers the "Send clipboard" button for Quick Settings, on phones where an app may ask for that. */
+@Composable
+private fun AddTileButton() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("sharing", Context.MODE_PRIVATE) }
+    var isAdded by remember { mutableStateOf(prefs.getBoolean("tile_added", false)) }
+    if (isAdded) return
+    TextButton(onClick = {
+        context.getSystemService(StatusBarManager::class.java).requestAddTileService(
+            ComponentName(context, SendClipboardTile::class.java),
+            context.getString(R.string.send_clipboard),
+            android.graphics.drawable.Icon.createWithResource(context, R.drawable.ic_send_clipboard),
+            context.mainExecutor
+        ) { result ->
+            if (result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED || result == StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) {
+                prefs.edit().putBoolean("tile_added", true).apply()
+                isAdded = true
+            }
+        }
+    }) {
+        Text("Add \"Send clipboard\" to Quick Settings")
+    }
+}

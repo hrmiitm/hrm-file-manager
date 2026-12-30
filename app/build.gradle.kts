@@ -16,6 +16,10 @@ android {
         versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The WebRTC library is about 12 MB for each of these; 32-bit x86 phones do not exist.
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64")
+        }
         vectorDrawables {
             useSupportLibrary = true
         }
@@ -45,10 +49,12 @@ android {
     }
     buildFeatures {
         compose = true
+        aidl = true
     }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+            pickFirsts += "/META-INF/DEPENDENCIES"
         }
     }
 }
@@ -83,7 +89,20 @@ dependencies {
     // Lightweight embedded HTTP server for LAN sharing
     implementation(libs.nanohttpd)
 
+    // SFTP server; eddsa is for signing in with ed25519 keys
+    implementation(libs.apache.sshd.core)
+    implementation(libs.apache.sshd.sftp)
+    implementation(libs.eddsa)
+    implementation(libs.slf4j.nop)
+
+    // Live picture of the screen for remote control
+    implementation(libs.webrtc)
+
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.android)
     testImplementation("org.json:json:20240303")
+
+    // Tests on a phone or emulator, for the accessibility service
+    androidTestImplementation(libs.junit)
+    androidTestImplementation(libs.androidx.test.runner)
 }

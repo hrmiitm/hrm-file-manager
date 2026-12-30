@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Phone screen</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="remote.css">
+</head>
+<body class="theme-dark">
+  <header class="remote-bar">
+    <a class="btn-icon" href="/" title="Back to the files" aria-label="Back to the files">
+      <svg class="svg-icon" viewBox="0 0 24 24"><path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"/></svg>
+    </a>
+    <div class="remote-title">
+      <strong id="device">Phone</strong>
+      <span id="status" role="status">Connecting…</span>
+    </div>
+    <div id="numbers" class="remote-numbers mono"></div>
+    <div id="tools" class="remote-tools hidden">
+      <select id="quality" aria-label="Picture quality" title="Picture quality">
+        <option value="SHARP">Sharp</option>
+        <option value="BALANCED">Balanced</option>
+        <option value="FAST">Fast</option>
+      </select>
+      <button id="dim" class="btn-icon" type="button" aria-pressed="false" title="Dim the phone's own screen" aria-label="Dim the phone's own screen">
+        <svg class="svg-icon" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 019.5 4a8.5 8.5 0 1010.5 10.5z"/></svg>
+      </button>
+      <button id="screenshot" class="btn-icon" type="button" title="Save a screenshot on this computer" aria-label="Save a screenshot on this computer">
+        <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
+      </button>
+      <button id="fullscreen" class="btn-icon" type="button" title="Full screen" aria-label="Full screen">
+        <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></svg>
+      </button>
+      <button id="handOver" class="btn btn-secondary btn-sm" type="button"></button>
+    </div>
+  </header>
+
+  <div id="hint" class="remote-hint hidden" role="status">
+    <span id="hintText"></span>
+    <button id="hintButton" class="btn btn-primary btn-sm hidden" type="button"></button>
+  </div>
+
+  <main id="stage" class="remote-stage">
+    <div id="screen" class="remote-screen hidden">
+      <video id="video" autoplay muted playsinline disablepictureinpicture></video>
+      <img id="picture" class="hidden" alt="" draggable="false">
+      <svg id="pattern" class="hidden" viewBox="0 0 3 3" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <textarea id="typing" aria-label="Type on the phone" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+    </div>
+
+    <section id="card" class="remote-card">
+      <h1 id="cardTitle">Connecting…</h1>
+      <p id="cardText"></p>
+      <p id="cardCode" class="remote-code mono hidden"></p>
+      <form id="pinForm" class="hidden">
+        <input id="pin" type="password" inputmode="numeric" autocomplete="off" aria-label="PIN of the share">
+        <button class="btn btn-primary" type="submit">Continue</button>
+      </form>
+      <button id="cardButton" class="btn btn-primary hidden" type="button"></button>
+    </section>
+
+    <section id="unlock" class="remote-unlock hidden" role="dialog" aria-label="Unlock the phone">
+      <p id="unlockText"></p>
+      <div id="keypad" class="remote-keypad"></div>
+      <form id="passwordForm" class="hidden">
+        <input id="password" type="password" autocomplete="off" aria-label="Password of the phone">
+        <button class="btn btn-primary" type="submit">Unlock</button>
+      </form>
+      <button id="unlockClose" class="btn btn-secondary btn-sm" type="button">Close</button>
+    </section>
+
+    <div id="dropZone" class="remote-drop hidden">Drop to copy into Download on the phone</div>
+    <div id="uploads" class="remote-uploads hidden" role="status">
+      <span id="uploadText"></span>
+      <progress id="uploadBar" max="1" value="0"></progress>
+      <button id="uploadCancel" class="btn btn-secondary btn-sm" type="button">Cancel</button>
+    </div>
+  </main>
+
+  <nav id="phoneKeys" class="remote-keys hidden" aria-label="Phone buttons">
+    <button type="button" class="btn-icon" data-go="back" title="Back (right click)" aria-label="Back"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M16 5L7 12l9 7z"/></svg></button>
+    <button type="button" class="btn-icon" data-go="home" title="Home (middle click)" aria-label="Home"><svg class="svg-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/></svg></button>
+    <button type="button" class="btn-icon" data-go="recents" title="Recent apps" aria-label="Recent apps"><svg class="svg-icon" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5"/></svg></button>
+    <button type="button" class="btn-icon" data-go="notifications" title="Notifications" aria-label="Notifications"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 10a6 6 0 0112 0c0 5 2 6 2 7H4c0-1 2-2 2-7zM10 20h4"/></svg></button>
+    <button type="button" class="btn-icon" data-go="lock" title="Lock the phone" aria-label="Lock the phone"><svg class="svg-icon" viewBox="0 0 24 24"><path d="M6 11h12v9H6zM8 11V8a4 4 0 018 0v3"/></svg></button>
+  </nav>
+  <script src="remote.js"></script>
+</body>
+</html>

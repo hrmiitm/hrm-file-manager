@@ -16,10 +16,16 @@ media3 = "1.4.1"
 zxing = "3.5.3"
 commonsCompress = "1.27.1"
 nanohttpd = "2.3.1"
+sshd = "2.21.0"
+eddsa = "0.3.0"
+slf4j = "1.7.36"
 junit = "4.13.2"
+androidxTestRunner = "1.6.2"
+webrtc = "150.7871.10"
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+androidx-test-runner = { group = "androidx.test", name = "runner", version.ref = "androidxTestRunner" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
 androidx-lifecycle-runtime-ktx = { group = "androidx.lifecycle", name = "lifecycle-runtime-ktx", version.ref = "lifecycleRuntimeKtx" }
 androidx-lifecycle-viewmodel-compose = { group = "androidx.lifecycle", name = "lifecycle-viewmodel-compose", version.ref = "lifecycleRuntimeKtx" }
@@ -40,6 +46,11 @@ androidx-media3-ui = { group = "androidx.media3", name = "media3-ui", version.re
 zxing-core = { group = "com.google.zxing", name = "core", version.ref = "zxing" }
 apache-commons-compress = { group = "org.apache.commons", name = "commons-compress", version.ref = "commonsCompress" }
 nanohttpd = { group = "org.nanohttpd", name = "nanohttpd", version.ref = "nanohttpd" }
+apache-sshd-core = { group = "org.apache.sshd", name = "sshd-core", version.ref = "sshd" }
+apache-sshd-sftp = { group = "org.apache.sshd", name = "sshd-sftp", version.ref = "sshd" }
+eddsa = { group = "net.i2p.crypto", name = "eddsa", version.ref = "eddsa" }
+webrtc = { group = "io.github.webrtc-sdk", name = "android", version.ref = "webrtc" }
+slf4j-nop = { group = "org.slf4j", name = "slf4j-nop", version.ref = "slf4j" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

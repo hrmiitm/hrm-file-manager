@@ -35,7 +35,7 @@
       <div class="header-center">
         <div class="search-box">
           <svg class="svg-icon search-icon" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-          <input type="search" id="searchInput" placeholder="Filter files in current folder... (Ctrl+F)" autocomplete="off" spellcheck="false">
+          <input type="search" id="searchInput" placeholder="Search this folder" autocomplete="off" spellcheck="false">
           <button id="searchClearBtn" class="btn-clear hidden" title="Clear filter" aria-label="Clear filter">&times;</button>
         </div>
       </div>
@@ -52,6 +52,11 @@
           <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
           <span id="authBadgeText">Unlocked</span>
         </button>
+
+        <!-- Phone Screen (only when the phone offers it) -->
+        <a id="headerRemoteBtn" class="btn-icon hidden" href="remote.html" title="Phone screen" aria-label="Phone screen">
+          <svg class="svg-icon" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2" stroke="currentColor" stroke-width="2"/><path d="M11 18h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        </a>
 
         <!-- Clipboard Sync Button -->
         <button id="headerClipboardBtn" class="btn-icon btn-header-badge" title="Shared Clipboard (Sync with Phone)" aria-label="Shared Clipboard">
@@ -107,7 +112,7 @@
                 <div class="nav-item-content">
                   <span class="nav-item-label">Internal Storage</span>
                   <div class="drive-meter">
-                    <div class="drive-meter-fill" id="internalDriveBar" style="width: 45%;"></div>
+                    <div class="drive-meter-fill" id="internalDriveBar" style="width: 0%;"></div>
                   </div>
                   <span class="nav-item-sub" id="internalDriveText">Calculating...</span>
                 </div>
@@ -125,8 +130,8 @@
           </div>
 
           <!-- Bookmarks / Common Directories -->
-          <div class="sidebar-group">
-            <div class="sidebar-group-title">Quick Bookmarks</div>
+          <div class="sidebar-group" id="bookmarksGroup">
+            <div class="sidebar-group-title">Shortcuts</div>
             <nav class="nav-list">
               <a href="#" class="nav-item" data-path="/storage/emulated/0/Download">
                 <div class="nav-item-icon color-blue">
@@ -171,7 +176,7 @@
           <div class="sidebar-group">
             <div class="sidebar-group-title">Filter By Category</div>
             <div class="category-pills">
-              <button class="cat-pill" data-category="all">
+              <button class="cat-pill active" data-category="all">
                 <span class="cat-pill-text">All</span>
               </button>
               <button class="cat-pill" data-category="image">
@@ -201,6 +206,15 @@
           <div class="sidebar-group">
             <div class="sidebar-group-title">Sharing & Activity</div>
             <nav class="nav-list">
+              <a href="remote.html" class="nav-item hidden" id="sidebarRemoteBtn">
+                <div class="nav-item-icon color-emerald">
+                  <svg class="svg-icon" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2" stroke="currentColor" stroke-width="2"/><path d="M11 18h2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                </div>
+                <div class="nav-item-content">
+                  <span class="nav-item-label">Phone screen</span>
+                  <span class="nav-item-sub">See and control the phone</span>
+                </div>
+              </a>
               <a href="#" class="nav-item" id="sidebarClipboardBtn">
                 <div class="nav-item-icon color-blue">
                   <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -228,7 +242,7 @@
         <div class="sidebar-footer">
           <div class="server-card">
             <div class="server-card-header">
-              <span class="server-status-dot online"></span>
+              <span class="server-status-dot online" id="serverStatusDot"></span>
               <span class="server-name" id="serverDeviceName">Android HRM Server</span>
             </div>
             <div class="server-meta">
@@ -272,15 +286,15 @@
           <div class="action-group write-action-group">
             <button id="btnUploadFile" class="btn btn-primary" title="Upload files to this directory">
               <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Upload File</span>
+              <span>Upload</span>
             </button>
             <button id="btnUploadFolder" class="btn btn-secondary" title="Upload an entire folder">
               <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 13h6m-3-3v6m5 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-              <span>Upload Folder</span>
+              <span>Upload folder</span>
             </button>
             <button id="btnNewFolder" class="btn btn-secondary" title="Create a new folder here">
               <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 13h6m-3-3v6m-7 4h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-              <span>New Folder</span>
+              <span>New folder</span>
             </button>
           </div>
 
@@ -288,18 +302,21 @@
           <div class="action-group">
             <button id="btnDownloadFolderZip" class="btn btn-secondary" title="Download entire folder as a ZIP archive">
               <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-              <span>Download ZIP</span>
+              <span>Download folder</span>
             </button>
             <button id="btnSelectAll" class="btn btn-secondary" title="Select / Deselect all items (Ctrl+A)">
               <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-              <span>Select All</span>
+              <span>Select all</span>
             </button>
           </div>
 
           <!-- Sort Selector -->
           <div class="action-group sort-group">
-            <label for="sortSelect" class="sort-label">Sort:</label>
-            <select id="sortSelect" class="select-box">
+            <label class="hidden-toggle" title="Show files and folders whose name starts with a dot">
+              <input type="checkbox" id="showHiddenToggle">
+              <span>Hidden files</span>
+            </label>
+                        <select id="sortSelect" class="select-box" aria-label="Sort by" title="Sort by">
               <option value="name-asc">Name (A-Z)</option>
               <option value="name-desc">Name (Z-A)</option>
               <option value="date-desc">Date (Newest)</option>
@@ -397,9 +414,15 @@
             <span class="selection-size" id="selectionSizeText"></span>
           </div>
           <div class="selection-actions">
-            <button id="btnBatchDownload" class="btn btn-sm btn-primary" title="Download selected files as ZIP">
+            <button id="btnBatchDownload" class="btn btn-sm btn-primary" title="Download the selected items; several are packed into one ZIP">
               <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-              <span>Download ZIP</span>
+              <span>Download</span>
+            </button>
+            <button id="btnBatchCompress" class="btn btn-sm btn-secondary write-action-group" title="Pack the selected items into a ZIP on the phone">
+              <span>Compress</span>
+            </button>
+            <button id="btnBatchRename" class="btn btn-sm btn-secondary write-action-group hidden" title="Rename (F2)">
+              <span>Rename</span>
             </button>
             <button id="btnBatchDelete" class="btn btn-sm btn-danger write-action-group" title="Delete selected items">
               <svg class="svg-icon" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -632,6 +655,7 @@
               <button id="btnCopyDirectLink" class="btn btn-sm btn-secondary">Copy</button>
             </div>
           </div>
+          <p id="propLinkNote" class="prop-note hidden">This link only works in a browser that has entered the PIN.</p>
         </div>
       </div>
       <div class="modal-footer">
@@ -678,6 +702,10 @@
             Copy
           </button>
 
+          <button id="btnPreviewPrev" class="btn-icon btn-sm" title="Previous file (Left arrow)" aria-label="Previous file">&#8249;</button>
+          <button id="btnPreviewNext" class="btn-icon btn-sm" title="Next file (Right arrow)" aria-label="Next file">&#8250;</button>
+          <a id="btnPreviewOpenTab" class="btn btn-sm btn-secondary" target="_blank" rel="noopener" title="Open in a new tab">Open in tab</a>
+
           <!-- Download Action -->
           <button id="btnPreviewDownload" class="btn btn-sm btn-primary" title="Download File">
             <svg class="svg-icon" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -696,6 +724,71 @@
     </div>
   </div>
 
+  <!-- ==================== ZIP ARCHIVES ==================== -->
+
+  <!-- Look inside a ZIP -->
+  <div id="archiveModal" class="modal-overlay hidden">
+    <div class="modal-card modal-archive">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title archive-title" id="archiveTitle">Archive</h3>
+          <p class="modal-subtitle" id="archiveSubtitle"></p>
+        </div>
+        <button class="btn-icon modal-close-btn" title="Close (Esc)">&times;</button>
+      </div>
+      <div class="archive-path" id="archivePath"></div>
+      <div class="archive-list" id="archiveList"></div>
+      <div class="modal-footer">
+        <button type="button" id="btnArchiveDownload" class="btn btn-secondary">Download ZIP</button>
+        <button type="button" id="btnArchiveExtract" class="btn btn-primary write-action-group"><span id="btnArchiveExtractLabel">Extract all</span></button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Name for a new ZIP -->
+  <div id="compressModal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 class="modal-title">Compress to ZIP</h3>
+          <p class="modal-subtitle" id="compressSummary"></p>
+        </div>
+        <button class="btn-icon modal-close-btn">&times;</button>
+      </div>
+      <div class="modal-body">
+        <form onsubmit="return false;">
+          <div class="form-group">
+            <label for="compressNameInput" class="form-label">Name</label>
+            <input type="text" id="compressNameInput" class="form-input" required autocomplete="off">
+          </div>
+          <div class="modal-footer">
+            <button type="button" class="btn btn-secondary modal-close-btn">Cancel</button>
+            <button type="submit" id="btnSubmitCompress" class="btn btn-primary">Create ZIP</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <!-- Progress of extracting or compressing on the phone -->
+  <div id="jobModal" class="modal-overlay hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div class="job-heading">
+          <h3 class="modal-title" id="jobTitle">Working...</h3>
+          <p class="modal-subtitle" id="jobCurrent"></p>
+        </div>
+      </div>
+      <div class="modal-body">
+        <div class="progress-stats"><span id="jobPercent">0%</span><span id="jobSize"></span></div>
+        <div class="progress-bar-container"><div id="jobBar" class="progress-bar-fill" style="width: 0%;"></div></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" id="btnCancelJob" class="btn btn-secondary">Cancel</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ==================== CLIPBOARD & ACTIVITY MODALS ==================== -->
 
   <!-- Clipboard Sharing & History Modal -->
@@ -710,12 +803,12 @@
           <div>
             <div class="modal-title-row">
               <h3 class="modal-title">Shared Clipboard</h3>
-              <div class="live-sync-indicator" title="Auto-polling device clipboard every 4 seconds">
+              <div class="live-sync-indicator" title="New clips appear here by themselves">
                 <span class="live-sync-dot"></span>
-                <span class="live-sync-text">Live Sync (4s)</span>
+                <span class="live-sync-text">Live sync</span>
               </div>
             </div>
-            <p class="modal-subtitle">Instant bi-directional sharing between Android phone and web browser</p>
+            <p class="modal-subtitle">Copy on one device, paste on the other</p>
           </div>
         </div>
         <button class="btn-icon modal-close-btn" title="Close (Esc)">&times;</button>
@@ -766,7 +859,7 @@
               <!-- Large Clip Alert banner inside composer if >500KB -->
               <div id="clipLargeWarning" class="clip-large-warning hidden">
                 <svg class="svg-icon warning-icon" viewBox="0 0 24 24"><path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                <span>Large clip detected (> 500 KB). Large clip confirmation will be shown when sending.</span>
+                <span>Over 500 KB. You will be asked to confirm before it is sent.</span>
               </div>
 
               <!-- Composer Actions Toolbar -->
@@ -774,11 +867,11 @@
                 <div class="clipboard-actions-left">
                   <button type="button" id="btnClipPasteSys" class="btn btn-secondary btn-sm" title="Paste text from your computer's clipboard">
                     <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
-                    <span>Paste Clipboard</span>
+                    <span>Paste</span>
                   </button>
                   <button type="button" id="btnClipCopyLatest" class="btn btn-secondary btn-sm" title="Copy latest clip from Android phone to your PC clipboard">
                     <svg class="svg-icon" viewBox="0 0 24 24"><path d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
-                    <span>Copy Latest from Phone</span>
+                    <span>Copy latest from phone</span>
                   </button>
                   <button type="button" id="btnClipClear" class="btn btn-secondary btn-sm" title="Clear current draft">
                     <span>Clear</span>
@@ -787,7 +880,7 @@
                 <div class="clipboard-actions-right">
                   <button type="button" id="btnClipSend" class="btn btn-primary" title="Push immediately to Android phone clipboard">
                     <svg class="svg-icon" viewBox="0 0 24 24"><path d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    <span>Push to Phone</span>
+                    <span>Send to phone</span>
                   </button>
                 </div>
               </div>
@@ -840,7 +933,7 @@
                 <svg class="svg-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" stroke="currentColor" stroke-width="1.8"/></svg>
               </div>
               <h4 class="clip-empty-title">No Shared Clips Yet</h4>
-              <p class="clip-empty-desc">Copy anything on your Android phone or use the composer to share clips here.</p>
+              <p class="clip-empty-desc">Send something from here, or copy text on the phone and open the HRM app there.</p>
             </div>
 
           </div>

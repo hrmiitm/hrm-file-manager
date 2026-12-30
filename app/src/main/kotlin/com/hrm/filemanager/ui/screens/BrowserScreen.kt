@@ -62,6 +62,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -73,6 +74,8 @@ import androidx.core.content.FileProvider
 import com.hrm.filemanager.data.model.FileCategory
 import com.hrm.filemanager.data.model.FileItem
 import com.hrm.filemanager.data.model.SortOption
+import com.hrm.filemanager.data.freeName
+import com.hrm.filemanager.data.model.OperationProgress
 import com.hrm.filemanager.data.repository.ArchiveManager
 import com.hrm.filemanager.data.repository.FileManagerRepository
 import com.hrm.filemanager.data.repository.RecycleBinManager
@@ -101,13 +104,15 @@ fun BrowserScreen(
     onNavigateBack: () -> Unit,
     onViewImage: (String) -> Unit,
     onEditText: (String) -> Unit,
+    onOpenArchive: (String) -> Unit,
     onRequestQuickShare: (String) -> Unit,
     onRequestWebManager: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var currentPath by remember { mutableStateOf(initialPath) }
+    // Saved, so that coming back from a viewer or a ZIP returns to the same folder.
+    var currentPath by rememberSaveable { mutableStateOf(initialPath) }
     var files by remember { mutableStateOf<List<FileItem>>(emptyList()) }
     var isGridView by remember { mutableStateOf(false) }
     var showHidden by remember { mutableStateOf(false) }
@@ -195,12 +200,13 @@ fun BrowserScreen(
                         IconButton(onClick = {
                             val zipPath = "$currentPath/archive_${System.currentTimeMillis()}.zip"
                             scope.launch {
+                                var error: String? = null
                                 archiveManager.createZip(selectedPaths.toList(), zipPath).collectLatest {
-                                    // progress
+                                    if (it is OperationProgress.Error) error = it.message
                                 }
                                 selectedPaths.clear()
                                 loadFiles()
-                                Toast.makeText(context, "Archive created!", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(context, error ?: "Archive created", Toast.LENGTH_SHORT).show()
                             }
                         }) {
                             Icon(Icons.Default.FolderZip, contentDescription = "Compress to ZIP")
@@ -386,7 +392,7 @@ fun BrowserScreen(
                                 if (isSelectionMode) {
                                     if (isSelected) selectedPaths.remove(item.path) else selectedPaths.add(item.path)
                                 } else {
-                                    handleItemClick(item, onOpenDir = { currentPath = it.path }, onViewImage, onEditText, context)
+                                    handleItemClick(item, onOpenDir = { currentPath = it.path }, onViewImage, onEditText, onOpenArchive, context)
                                 }
                             },
                             onLongClick = {
@@ -411,7 +417,7 @@ fun BrowserScreen(
                                 if (isSelectionMode) {
                                     if (isSelected) selectedPaths.remove(item.path) else selectedPaths.add(item.path)
                                 } else {
-                                    handleItemClick(item, onOpenDir = { currentPath = it.path }, onViewImage, onEditText, context)
+                                    handleItemClick(item, onOpenDir = { currentPath = it.path }, onViewImage, onEditText, onOpenArchive, context)
                                 }
                             },
                             onLongClick = {
@@ -435,10 +441,13 @@ fun BrowserScreen(
                             onProperties = { propertiesTarget = item },
                             onCompress = {
                                 scope.launch {
-                                    val zipDest = "${item.path}.zip"
-                                    archiveManager.createZip(listOf(item.path), zipDest).collectLatest {}
+                                    val zipDest = File("${item.path}.zip").freeName().path
+                                    var error: String? = null
+                                    archiveManager.createZip(listOf(item.path), zipDest).collectLatest {
+                                        if (it is OperationProgress.Error) error = it.message
+                                    }
                                     loadFiles()
-                                    Toast.makeText(context, "Compressed to ZIP", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(context, error ?: "Compressed to ZIP", Toast.LENGTH_SHORT).show()
                                 }
                             }
                         )
@@ -508,6 +517,7 @@ private fun handleItemClick(
     onOpenDir: (FileItem) -> Unit,
     onViewImage: (String) -> Unit,
     onEditText: (String) -> Unit,
+    onOpenArchive: (String) -> Unit,
     context: Context
 ) {
     if (item.isDirectory) {
@@ -515,6 +525,7 @@ private fun handleItemClick(
     } else {
         when (item.fileCategory) {
             FileCategory.IMAGE -> onViewImage(item.path)
+            FileCategory.ARCHIVE -> if (item.extension == "zip") onOpenArchive(item.path) else openWithExternalApp(context, item.path)
             FileCategory.CODE, FileCategory.DOCUMENT -> {
                 if (isEditableText(item)) {
                     onEditText(item.path)
@@ -529,7 +540,10 @@ private fun handleItemClick(
 
 /** Text formats the built-in editor can open and save without damaging them (unlike PDF or DOCX). */
 internal fun isEditableText(item: FileItem): Boolean =
-    item.extension in listOf("txt", "md", "json", "xml", "kt", "java", "py", "js", "html", "css", "c", "cpp", "sh")
+    item.extension in setOf(
+        "txt", "log", "md", "csv", "json", "xml", "yaml", "yml", "ini", "conf", "properties", "srt",
+        "kt", "kts", "java", "py", "js", "ts", "html", "css", "c", "cpp", "h", "sh", "sql", "php"
+    )
 
 internal fun openWithExternalApp(context: Context, path: String) {
     try {

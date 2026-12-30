@@ -4,7 +4,7 @@
  * 
  * Features:
  * - State Management (Directory navigation, selection, view mode, sorting, search filter)
- * - REST API Client with Auth headers & 401 interception (/api/ls, /api/info, /api/upload, etc.)
+ * - REST API Client with 401 interception; the sign-in is a session cookie (/api/ls, /api/info, /api/upload, etc.)
  * - Drag-and-Drop file and folder uploads with recursive folder entry parsing
  * - Real-time upload progress with speed (KB/s, MB/s) and ETA estimation
  * - Responsive UI with Light/Dark theme switching, mobile drawer navigation
@@ -58,10 +58,10 @@
     isReadOnly: false,
     pinRequired: false,
     isAuthenticated: true,
-    authToken: sessionStorage.getItem('hrm_pin') || '',
     serverInfo: null,
     activeModal: null,
     uploadController: null,
+    draggingOut: false,   // A file is being dragged from this page to the desktop
     // Preview state
     previewFile: null,
     previewZoom: 1.0,
@@ -69,14 +69,19 @@
     previewDragging: false,
     previewDragStart: { x: 0, y: 0 },
     previewIsMdRaw: false,
-    previewRawText: '',
+    previewList: [],      // Files that Previous / Next step through
+    previewToken: 0,      // Changes with every preview, so late results are dropped
+    showHidden: localStorage.getItem('hrm_show_hidden') === '1',
+    loadToken: 0,
+    jobRunning: false,
+    archive: null,        // Open ZIP: { file, folder, items }
     // Clipboard state
     clipboardHistory: [],
     clipboardFilter: 'all',
     clipboardSearch: '',
     clipboardDraftMedia: null,
-    lastClipId: null,
-    clipboardPollTimer: null,
+    seenClips: null,      // Ids of the clips already shown, null before the first load
+    clipEtag: null,
     pendingLargeClip: null,
     // Activity state
     activityLogs: [],
@@ -129,6 +134,28 @@
     selectionSizeText: document.getElementById('selectionSizeText'),
     btnBatchDownload: document.getElementById('btnBatchDownload'),
     btnBatchDelete: document.getElementById('btnBatchDelete'),
+    btnBatchCompress: document.getElementById('btnBatchCompress'),
+    btnBatchRename: document.getElementById('btnBatchRename'),
+    showHiddenToggle: document.getElementById('showHiddenToggle'),
+    btnPreviewPrev: document.getElementById('btnPreviewPrev'),
+    btnPreviewNext: document.getElementById('btnPreviewNext'),
+    btnPreviewOpenTab: document.getElementById('btnPreviewOpenTab'),
+    archiveTitle: document.getElementById('archiveTitle'),
+    archiveSubtitle: document.getElementById('archiveSubtitle'),
+    archivePath: document.getElementById('archivePath'),
+    archiveList: document.getElementById('archiveList'),
+    btnArchiveDownload: document.getElementById('btnArchiveDownload'),
+    btnArchiveExtract: document.getElementById('btnArchiveExtract'),
+    btnArchiveExtractLabel: document.getElementById('btnArchiveExtractLabel'),
+    compressNameInput: document.getElementById('compressNameInput'),
+    compressSummary: document.getElementById('compressSummary'),
+    btnSubmitCompress: document.getElementById('btnSubmitCompress'),
+    jobTitle: document.getElementById('jobTitle'),
+    jobCurrent: document.getElementById('jobCurrent'),
+    jobBar: document.getElementById('jobBar'),
+    jobPercent: document.getElementById('jobPercent'),
+    jobSize: document.getElementById('jobSize'),
+    btnCancelJob: document.getElementById('btnCancelJob'),
     btnClearSelection: document.getElementById('btnClearSelection'),
     statusItemCount: document.getElementById('statusItemCount'),
     statusFolderSize: document.getElementById('statusFolderSize'),
@@ -199,6 +226,11 @@
     sidebarClipboardBtn: document.getElementById('sidebarClipboardBtn'),
     sidebarClipboardCount: document.getElementById('sidebarClipboardCount'),
     sidebarActivityBtn: document.getElementById('sidebarActivityBtn'),
+    headerRemoteBtn: document.getElementById('headerRemoteBtn'),
+    sidebarRemoteBtn: document.getElementById('sidebarRemoteBtn'),
+    serverStatusDot: document.getElementById('serverStatusDot'),
+    serverIpBadge: document.getElementById('serverIpBadge'),
+    propLinkNote: document.getElementById('propLinkNote'),
     // Clipboard Modal & Elements
     clipboardModal: document.getElementById('clipboardModal'),
     clipComposerCard: document.getElementById('clipComposerCard'),
@@ -297,34 +329,73 @@
   /**
    * Categorize file based on extension and mime type
    */
+  const EXTENSIONS = {
+    image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif', 'heic', 'heif'],
+    // Before video: Android reports TypeScript's .ts as a video type.
+    document: ['txt', 'log', 'md', 'markdown', 'json', 'xml', 'csv', 'tsv', 'yaml', 'yml', 'ini', 'conf', 'toml', 'properties',
+      'srt', 'vtt', 'js', 'mjs', 'ts', 'jsx', 'tsx', 'html', 'htm', 'css', 'scss', 'py', 'java', 'kt', 'kts', 'gradle', 'c', 'cpp',
+      'h', 'hpp', 'cs', 'go', 'rs', 'rb', 'swift', 'dart', 'lua', 'sh', 'bat', 'ps1', 'sql', 'php'],
+    video: ['mp4', 'webm', 'mkv', 'mov', 'avi', 'm4v', '3gp'],
+    audio: ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus', 'wma'],
+    pdf: ['pdf'],
+    archive: ['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz'],
+    apk: ['apk']
+  };
+  const OFFICE_EXTENSIONS = ['doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'epub'];
+  const CODE_EXTENSIONS = EXTENSIONS.document.filter(e => !['txt', 'log', 'md', 'markdown', 'csv', 'tsv', 'srt', 'vtt'].includes(e));
+
   function getCategory(file) {
     if (file.isDirectory) return 'folder';
     const ext = (file.extension || getExtension(file.name)).toLowerCase();
+    for (const category of Object.keys(EXTENSIONS)) {
+      if (EXTENSIONS[category].includes(ext)) return category;
+    }
     const mime = (file.mime || '').toLowerCase();
-
-    if (['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'ico', 'avif'].includes(ext) || mime.startsWith('image/')) {
-      return 'image';
-    }
-    if (['mp4', 'webm', 'mkv', 'mov', 'avi', 'm4v', '3gp'].includes(ext) || mime.startsWith('video/')) {
-      return 'video';
-    }
-    if (['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac', 'opus', 'wma'].includes(ext) || mime.startsWith('audio/')) {
-      return 'audio';
-    }
-    if (ext === 'pdf' || mime === 'application/pdf') {
-      return 'pdf';
-    }
-    if (['zip', 'rar', '7z', 'tar', 'gz', 'bz2', 'xz', 'tgz'].includes(ext) || mime.includes('zip') || mime.includes('compressed')) {
-      return 'archive';
-    }
-    if (ext === 'apk' || mime === 'application/vnd.android.package-archive') {
-      return 'apk';
-    }
-    if (['txt', 'log', 'md', 'markdown', 'json', 'xml', 'csv', 'yaml', 'yml', 'ini', 'conf', 'js', 'ts', 'jsx', 'tsx', 'html', 'css', 'py', 'java', 'kt', 'c', 'cpp', 'h', 'sh', 'sql', 'php'].includes(ext) || mime.startsWith('text/')) {
-      return 'document';
-    }
+    if (mime.startsWith('image/')) return 'image';
+    if (mime.startsWith('video/')) return 'video';
+    if (mime.startsWith('audio/')) return 'audio';
+    if (mime.startsWith('text/')) return 'document';
     return 'other';
   }
+
+  function matchesCategory(file, category) {
+    const actual = getCategory(file);
+    if (category !== 'document') return actual === category;
+    return actual === 'document' || actual === 'pdf' || OFFICE_EXTENSIONS.includes((file.extension || '').toLowerCase());
+  }
+
+  /**
+   * Copy text to this computer's clipboard. Browsers only offer navigator.clipboard on https or
+   * localhost, and the phone is reached over plain http, so the older way is the usual one here.
+   * Returns whether it worked.
+   */
+  async function copyText(text) {
+    if (window.isSecureContext && navigator.clipboard) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) { /* Try the older way */ }
+    }
+    const focused = document.activeElement;
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;top:0;left:-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch (_) { /* Reported below */ }
+    ta.remove();
+    if (focused && focused.focus) focused.focus();
+    return ok;
+  }
+
+  async function copyWithToast(text, message) {
+    const ok = await copyText(text);
+    showToast(ok ? message : 'Your browser blocked copying. Select the text and press Ctrl+C.', ok ? 'success' : 'error', 2500);
+    return ok;
+  }
+
+  const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
   /**
    * Return appropriate SVG icon for a file object
@@ -340,7 +411,7 @@
     if (cat === 'pdf') return ICONS.pdf;
     if (cat === 'archive') return ICONS.archive;
     if (cat === 'apk') return ICONS.apk;
-    if (['js', 'ts', 'html', 'css', 'py', 'java', 'kt', 'c', 'cpp', 'json', 'sh'].includes(ext)) {
+    if (CODE_EXTENSIONS.includes(ext)) {
       return ICONS.code;
     }
     if (cat === 'document') return ICONS.document;
@@ -369,7 +440,7 @@
 
     let iconSvg = ICONS.info;
     if (type === 'success') iconSvg = ICONS.check;
-    if (type === 'error') iconSvg = ICONS.trash;
+    if (type === 'error') iconSvg = ICONS.info;
     if (type === 'warning') iconSvg = ICONS.info;
 
     toast.innerHTML = `
@@ -397,16 +468,12 @@
   // =========================================================================
   const api = {
     /**
-     * Build base request headers including Authentication PIN token
+     * Build base request headers
      */
     getHeaders(contentType = 'application/json') {
       const headers = {};
       if (contentType) {
         headers['Content-Type'] = contentType;
-      }
-      if (state.authToken) {
-        headers['X-PIN'] = state.authToken;
-        headers['Authorization'] = `Bearer ${state.authToken}`;
       }
       return headers;
     },
@@ -423,15 +490,20 @@
 
         // Handle 401 Unauthorized -> Prompt PIN
         if (response.status === 401) {
+          state.pinRequired = true; // The share may have been restarted with a PIN
           state.isAuthenticated = false;
+          updateAuthUi();
           openModal('pinModal');
           throw new Error('Authentication required');
         }
 
-        // Handle 403 Forbidden -> Read-Only or permission error
-        if (response.status === 403) {
-          showToast('Action forbidden: Read-Only access mode active', 'warning');
-          throw new Error('Action forbidden: Read-Only');
+        if (!response.ok) {
+          const body = await response.text();
+          let message = body;
+          try { message = JSON.parse(body).error || body; } catch (_) { /* Plain text */ }
+          const error = new Error(message || `The phone answered with error ${response.status}`);
+          error.status = response.status;
+          throw error;
         }
 
         return response;
@@ -480,40 +552,31 @@
     },
 
     /**
-     * POST /api/auth - Authenticate using PIN
+     * POST /api/auth - Sign in with the PIN. The phone answers with a session cookie, which the
+     * browser then sends by itself, also for pictures, videos and downloads.
+     * Returns null, or { error, retryAfter } if it did not work.
      */
     async auth(pin) {
+      let answer = {};
       try {
         const res = await fetch('/api/auth', {
           method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-PIN': pin,
-            'Authorization': `Bearer ${pin}`
-          },
-          body: JSON.stringify({ pin: pin })
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin })
         });
-
-        if (res.ok) {
-          state.authToken = pin;
-          sessionStorage.setItem('hrm_pin', pin);
-          state.isAuthenticated = true;
-          closeModal();
-          showToast('Access unlocked successfully', 'success');
-          updateAuthUi();
-          const info = await this.getInfo();
-          if (info) {
-            state.rootPath = info.rootPath || info.currentPath || state.rootPath || '/';
-            state.currentPath = info.currentPath || info.rootPath || state.currentPath || '/';
-          }
-          loadDirectory(state.currentPath || state.rootPath || '/');
-          return true;
-        } else {
-          return false;
-        }
+        answer = await res.json().catch(() => ({}));
+        if (!res.ok) return { error: answer.error || 'Wrong PIN. Please try again.', retryAfter: answer.retryAfter || 0 };
       } catch (e) {
-        return false;
+        return { error: 'Could not reach the phone', retryAfter: 0 };
       }
+      state.isAuthenticated = true;
+      closeModal('pinModal');
+      showToast('Access unlocked successfully', 'success');
+      updateAuthUi();
+      await this.getInfo();
+      loadDirectory(folderFromAddress() || state.currentPath || state.rootPath || '/');
+      syncNow();
+      return null;
     },
 
     /**
@@ -571,42 +634,16 @@
      * DELETE /api/delete - Delete single or multiple items
      */
     async delete(paths) {
-      if (!Array.isArray(paths)) paths = [paths];
-      if (paths.length === 0) return true;
-
-      // When multiple paths, attempt batch API first, fallback to sequential
-      if (paths.length > 1) {
-        try {
-          const res = await this.request('/api/delete', {
-            method: 'DELETE',
-            body: JSON.stringify({ paths: paths })
-          });
-          if (res.ok) return true;
-        } catch (_) {
-          // Fallback to sequential deletion below
-        }
-      }
-
-      let lastError = null;
-      let successCount = 0;
+      const errors = [];
       for (const p of paths) {
         try {
-          const res = await this.request(`/api/delete?path=${encodeURIComponent(p)}`, {
-            method: 'DELETE'
-          });
-          if (res.ok) {
-            successCount++;
-          } else {
-            const err = await res.text();
-            lastError = err || `Failed to delete ${p}`;
-          }
+          await this.request(`/api/delete?path=${encodeURIComponent(p)}`, { method: 'DELETE' });
         } catch (e) {
-          lastError = e.message;
+          errors.push(e.message);
         }
       }
-
-      if (lastError && successCount === 0) {
-        throw new Error(lastError);
+      if (errors.length > 0) {
+        throw new Error(paths.length === 1 ? errors[0] : `${errors.length} of ${paths.length} items: ${errors[0]}`);
       }
       return true;
     },
@@ -615,9 +652,22 @@
      * Get download URL for a file
      */
     getDownloadUrl(filePath) {
-      let url = `/api/download?path=${encodeURIComponent(filePath)}`;
-      if (state.authToken) {
-        url += `&pin=${encodeURIComponent(state.authToken)}`;
+      return this.fileUrl({ path: filePath }, 'download');
+    },
+
+    /**
+     * Address of a file, also for one inside a ZIP. "preview" streams, so media starts at once
+     * and only the parts being played are transferred.
+     */
+    fileUrl(file, use = 'preview') {
+      if (file.url) return file.url;
+      let url;
+      if (file.archive) {
+        url = `/api/archive/file?path=${encodeURIComponent(file.archive)}&entry=${encodeURIComponent(file.entry)}`;
+        if (use === 'download') url += '&download=1';
+      } else {
+        url = `/api/${use}?path=${encodeURIComponent(file.path)}`;
+        if (use === 'thumb') url += `&v=${file.modified}-${file.size}`;
       }
       return url;
     },
@@ -630,161 +680,73 @@
       if (paths && paths.length > 0) {
         url = `/api/zip?paths=${encodeURIComponent(JSON.stringify(paths))}`;
       }
-      if (state.authToken) {
-        url += `&pin=${encodeURIComponent(state.authToken)}`;
-      }
       return url;
     },
 
     /**
-     * Fetch text or code content for preview
+     * Read part of a file, so that opening a huge log does not load all of it
      */
-    async fetchTextContent(filePath) {
-      // Try /api/preview first, fallback to /api/download
-      try {
-        const res = await this.request(`/api/preview?path=${encodeURIComponent(filePath)}`);
-        if (res.ok) return await res.text();
-      } catch (e) {
-        // Fallback
-      }
-      const res = await this.request(`/api/download?path=${encodeURIComponent(filePath)}`);
-      if (!res.ok) throw new Error('Failed to load text content');
-      return await res.text();
+    async fetchBytes(file, start, count) {
+      const res = await this.request(this.fileUrl(file), {
+        contentType: null,
+        headers: { Range: `bytes=${start}-${start + count - 1}` }
+      });
+      return new Uint8Array(await res.arrayBuffer());
+    },
+
+    // ---- ZIP archives ----
+    async listArchive(path, folder) {
+      const res = await this.request(`/api/archive?path=${encodeURIComponent(path)}&folder=${encodeURIComponent(folder)}`);
+      return (await res.json()).items;
+    },
+    async startJob(url, body) {
+      const res = await this.request(url, { method: 'POST', body: JSON.stringify(body) });
+      return (await res.json()).job;
+    },
+    async getJob(id) {
+      return (await this.request(`/api/job?id=${encodeURIComponent(id)}`)).json();
+    },
+    async cancelJob(id) {
+      await this.request(`/api/job?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
     },
 
     /**
      * GET /api/clipboard - Retrieve shared clipboard history
      */
     async getClipboard() {
-      try {
-        const res = await this.request('/api/clipboard');
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data)) {
-            localStorage.setItem('hrm_clipboard_cache', JSON.stringify(data));
-            return data;
-          }
-        }
-      } catch (e) {
-        // Fallback to cache if server is offline or doesn't support endpoint yet
-      }
-      try {
-        return JSON.parse(localStorage.getItem('hrm_clipboard_cache') || '[]');
-      } catch (_) {
-        return [];
-      }
+      const res = await this.request('/api/clipboard');
+      return { items: await res.json(), etag: res.headers.get('ETag') };
     },
 
     /**
      * POST /api/clipboard - Share text, URL, image, or file to device clipboard
      */
     async sendClipboard(item) {
-      try {
-        const res = await this.request('/api/clipboard', {
-          method: 'POST',
-          body: JSON.stringify(item)
-        });
-        if (res.ok) {
-          const data = await res.json();
-          this.logLocalActivity('CLIPBOARD_SYNC', `Shared ${item.type.toLowerCase()} to device`, item.type === 'TEXT' ? item.content.slice(0, 50) : (item.fileName || 'Media clip'), true);
-          return data;
-        }
-      } catch (e) {
-        // Fallback to local storage in offline mode
-      }
-      // Create local item fallback
-      const cached = JSON.parse(localStorage.getItem('hrm_clipboard_cache') || '[]');
-      const localItem = {
-        id: 'web_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7),
-        type: item.type || 'TEXT',
-        content: item.content,
-        sizeBytes: item.sizeBytes || new Blob([item.content]).size,
-        timestamp: Date.now(),
-        source: 'web',
-        fileName: item.fileName || null,
-        formattedSize: formatBytes(item.sizeBytes || new Blob([item.content]).size),
-        formattedDate: formatDate(Date.now()),
-        isLarge: (item.sizeBytes || 0) > 500 * 1024
-      };
-      cached.unshift(localItem);
-      localStorage.setItem('hrm_clipboard_cache', JSON.stringify(cached.slice(0, 100)));
-      this.logLocalActivity('CLIPBOARD_SYNC', `Shared ${localItem.type.toLowerCase()} to device (offline)`, localItem.fileName || localItem.content.slice(0, 50), true);
-      return { success: true, id: localItem.id, formattedSize: localItem.formattedSize };
+      const res = await this.request('/api/clipboard', { method: 'POST', body: JSON.stringify(item) });
+      return res.json();
     },
 
     /**
      * DELETE /api/clipboard - Delete a clip or clear all history
      */
     async deleteClipboard(id = null, clearAll = false) {
-      try {
-        const url = clearAll ? '/api/clipboard?all=true' : `/api/clipboard?id=${encodeURIComponent(id)}`;
-        const res = await this.request(url, { method: 'DELETE' });
-        if (res.ok) {
-          const data = await res.json();
-          let cached = JSON.parse(localStorage.getItem('hrm_clipboard_cache') || '[]');
-          if (clearAll) {
-            cached = [];
-          } else if (id) {
-            cached = cached.filter(it => it.id !== id);
-          }
-          localStorage.setItem('hrm_clipboard_cache', JSON.stringify(cached));
-          return data;
-        }
-      } catch (e) {
-        // Fallback
-      }
-      let cached = JSON.parse(localStorage.getItem('hrm_clipboard_cache') || '[]');
-      if (clearAll) {
-        cached = [];
-      } else if (id) {
-        cached = cached.filter(it => it.id !== id);
-      }
-      localStorage.setItem('hrm_clipboard_cache', JSON.stringify(cached));
-      return { success: true };
+      const url = clearAll ? '/api/clipboard?all=true' : `/api/clipboard?id=${encodeURIComponent(id)}`;
+      const res = await this.request(url, { method: 'DELETE' });
+      return res.json();
     },
 
     /**
      * GET /api/activity - Retrieve action logs
      */
     async getActivity() {
-      try {
-        const res = await this.request('/api/activity');
-        if (res.ok) {
-          const data = await res.json();
-          if (Array.isArray(data)) {
-            localStorage.setItem('hrm_activity_cache', JSON.stringify(data));
-            return data;
-          }
-        }
-      } catch (e) {
-        // Fallback
-      }
-      try {
-        return JSON.parse(localStorage.getItem('hrm_activity_cache') || '[]');
-      } catch (_) {
-        return [];
-      }
+      return (await this.request('/api/activity')).json();
     },
 
-    /**
-     * Log an action locally for offline / fallback viewer
-     */
-    logLocalActivity(actionType, description, details = '', success = true) {
-      try {
-        const cached = JSON.parse(localStorage.getItem('hrm_activity_cache') || '[]');
-        cached.unshift({
-          id: 'log_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-          actionType,
-          description,
-          details,
-          timestamp: Date.now(),
-          formattedDate: formatDate(Date.now()),
-          success
-        });
-        localStorage.setItem('hrm_activity_cache', JSON.stringify(cached.slice(0, 150)));
-      } catch (_) {}
+    async clearActivity() {
+      await this.request('/api/activity', { method: 'DELETE' });
     }
   };
+
 
   // =========================================================================
   // UI Update Helpers & Permission Synchronization
@@ -814,6 +776,10 @@
     if (currentInfo && currentInfo.deviceName) {
       dom.serverDeviceName.textContent = currentInfo.deviceName;
     }
+
+    const hasRemote = !!(currentInfo && currentInfo.remoteAvailable);
+    dom.headerRemoteBtn.classList.toggle('hidden', !hasRemote);
+    dom.sidebarRemoteBtn.classList.toggle('hidden', !hasRemote);
 
     // Storage info
     if (currentInfo && currentInfo.storage) {
@@ -872,6 +838,8 @@
   }
 
   function updateAuthUi() {
+    // Without a PIN there is nothing to lock or unlock.
+    dom.authBadge.classList.toggle('hidden', !state.pinRequired);
     if (!state.pinRequired || state.isAuthenticated) {
       dom.authBadge.classList.remove('locked');
       dom.authBadgeText.textContent = 'Unlocked';
@@ -922,7 +890,14 @@
   /**
    * Load directory items from server and update UI
    */
-  async function loadDirectory(path) {
+  async function loadDirectory(path, { fromHistory = false } = {}) {
+    const token = ++state.loadToken;
+    if (path !== state.currentPath && state.searchQuery) {
+      // A filter typed for one folder would make the next one look empty.
+      state.searchQuery = '';
+      dom.searchInput.value = '';
+      dom.searchClearBtn.classList.add('hidden');
+    }
     showLoading(true);
     state.selectedFiles.clear();
     updateSelectionBar();
@@ -930,6 +905,7 @@
 
     try {
       const data = await api.list(path);
+      if (token !== state.loadToken) return; // Another folder was opened meanwhile
 
       // Normalize response
       state.currentPath = data.absolutePath || data.path || path;
@@ -972,17 +948,24 @@
         };
       });
 
+      // Give every folder its own address, so the browser's Back button and bookmarks work.
+      const hash = '#' + state.currentPath.split('/').map(encodeURIComponent).join('/');
+      if (hash !== window.location.hash) {
+        history[fromHistory || !window.location.hash ? 'replaceState' : 'pushState'](null, '', hash);
+      }
+
       renderBreadcrumbs();
       renderSidebarActive();
       applyFilterAndSort();
 
     } catch (err) {
+      if (token !== state.loadToken) return;
       if (err.message !== 'Authentication required') {
         showToast(`Failed to open folder: ${err.message}`, 'error');
         showErrorState(err.message, path);
       }
     } finally {
-      showLoading(false);
+      if (token === state.loadToken) showLoading(false);
     }
   }
 
@@ -1185,13 +1168,12 @@
   // =========================================================================
 
   function applyFilterAndSort() {
-    let result = [...state.files];
+    let result = state.files.filter(file => state.showHidden || !file.name.startsWith('.'));
 
     // Category filter
     if (state.categoryFilter && state.categoryFilter !== 'all') {
       result = result.filter(file => {
-        if (file.isDirectory) return false;
-        return getCategory(file) === state.categoryFilter;
+        return !file.isDirectory && matchesCategory(file, state.categoryFilter);
       });
     }
 
@@ -1287,8 +1269,15 @@
     dom.emptyState.classList.add('hidden');
     setViewMode(state.viewMode);
 
-    // 1. Render Table Rows
+    // Only build the view that is on screen; folders can hold thousands of files.
     dom.fileTableBody.innerHTML = '';
+    dom.gridViewContainer.innerHTML = '';
+    if (state.viewMode === 'grid') renderGrid(files);
+    else renderTable(files);
+    updateMasterCheckbox();
+  }
+
+  function renderTable(files) {
     const tableFrag = document.createDocumentFragment();
 
     files.forEach(file => {
@@ -1296,6 +1285,7 @@
       const tr = document.createElement('tr');
       tr.className = isSelected ? 'selected' : '';
       tr.setAttribute('data-path', file.path);
+      tr.draggable = canDragOut;
 
       const ext = file.isDirectory ? 'DIR' : (file.extension || 'FILE').toUpperCase();
 
@@ -1379,9 +1369,9 @@
       tableFrag.appendChild(tr);
     });
     dom.fileTableBody.appendChild(tableFrag);
+  }
 
-    // 2. Render Grid Cards
-    dom.gridViewContainer.innerHTML = '';
+  function renderGrid(files) {
     const gridFrag = document.createDocumentFragment();
 
     files.forEach(file => {
@@ -1389,10 +1379,14 @@
       const card = document.createElement('div');
       card.className = `grid-card ${isSelected ? 'selected' : ''}`;
       card.setAttribute('data-path', file.path);
+      card.draggable = canDragOut;
 
-      const isImg = getCategory(file) === 'image';
-      const thumbContent = isImg
-        ? `<img src="${api.getDownloadUrl(file.path)}" loading="lazy" class="grid-thumbnail-img" alt="${escapeHtml(file.name)}" onerror="this.onerror=null; this.parentElement.innerHTML='${getFileIcon(file).replace(/"/g, '&quot;')}';">`
+      // The phone makes small thumbnails, so a folder of photos does not load every original.
+      const cat = getCategory(file);
+      const hasThumb = cat === 'image' || cat === 'video';
+      const thumbUrl = api.fileUrl(file, (file.extension || '').toLowerCase() === 'svg' ? 'preview' : 'thumb');
+      const thumbContent = hasThumb
+        ? `<img src="${thumbUrl}" loading="lazy" decoding="async" draggable="false" class="grid-thumbnail-img" alt="">${cat === 'video' ? '<span class="grid-play-badge">&#9654;</span>' : ''}`
         : getFileIcon(file);
 
       card.innerHTML = `
@@ -1408,6 +1402,11 @@
         <div class="grid-card-name" title="${escapeHtml(file.name)}">${escapeHtml(file.name)}</div>
         <div class="grid-card-meta">${file.isDirectory ? 'Folder' : formatBytes(file.size)}</div>
       `;
+
+      const thumb = card.querySelector('.grid-thumbnail-img');
+      if (thumb) {
+        thumb.addEventListener('error', () => { thumb.parentElement.innerHTML = getFileIcon(file); });
+      }
 
       // Card click
       card.addEventListener('click', (e) => {
@@ -1430,17 +1429,168 @@
       gridFrag.appendChild(card);
     });
     dom.gridViewContainer.appendChild(gridFrag);
-
-    // Update master checkbox
-    updateMasterCheckbox();
   }
 
   function handleFileOpen(file) {
     if (file.isDirectory) {
       loadDirectory(file.path);
+    } else if ((file.extension || '').toLowerCase() === 'zip') {
+      openArchive(file);
     } else {
-      openPreviewModal(file);
+      openPreviewModal(file, { list: state.filteredFiles.filter(f => !f.isDirectory && getExtension(f.name) !== 'zip') });
     }
+  }
+
+  // =========================================================================
+  // ZIP Archives: look inside, play, extract and create, all on the phone
+  // =========================================================================
+
+  async function openArchive(file, folder = '') {
+    const sameArchive = state.archive && state.archive.file.path === file.path && state.activeModal === 'archiveModal';
+    state.archive = { file, folder, items: [] };
+    dom.archiveTitle.textContent = file.name;
+    dom.archiveSubtitle.textContent = `${formatBytes(file.size)} ZIP archive`;
+    dom.archiveList.innerHTML = '<div class="spinner"></div>';
+    dom.btnArchiveExtract.disabled = true;
+    dom.btnArchiveExtractLabel.textContent = folder ? 'Extract this folder' : 'Extract all';
+    renderArchivePath();
+    if (!sameArchive) openModal('archiveModal');
+
+    const current = state.archive;
+    try {
+      current.items = await api.listArchive(file.path, folder);
+      if (state.archive !== current) return;
+      renderArchiveItems();
+      dom.btnArchiveExtract.disabled = state.isReadOnly || current.items.length === 0;
+    } catch (e) {
+      if (state.archive !== current) return;
+      dom.archiveList.innerHTML = `<p class="archive-message">${escapeHtml(e.message)}</p>`;
+    }
+  }
+
+  function renderArchivePath() {
+    const { file, folder } = state.archive;
+    const parts = folder ? folder.split('/') : [];
+    dom.archivePath.innerHTML = '';
+    [file.name, ...parts].forEach((name, i) => {
+      if (i > 0) dom.archivePath.append(' / ');
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.textContent = name;
+      link.disabled = i === parts.length;
+      link.addEventListener('click', () => openArchive(file, parts.slice(0, i).join('/')));
+      dom.archivePath.appendChild(link);
+    });
+  }
+
+  function renderArchiveItems() {
+    const { file, items } = state.archive;
+    dom.archiveList.innerHTML = items.length ? '' : '<p class="archive-message">This folder is empty.</p>';
+    const entries = items.map(item => ({
+      ...item,
+      extension: item.isDirectory ? '' : getExtension(item.name),
+      mime: item.mime || '',
+      archive: file.path,
+      entry: item.path
+    }));
+    const viewable = entries.filter(e => !e.isDirectory);
+
+    entries.forEach(entry => {
+      const row = document.createElement('div');
+      row.className = 'archive-row';
+      row.innerHTML = `
+        <button type="button" class="archive-open" title="${entry.isDirectory ? 'Open folder' : 'View without extracting'}">
+          ${getFileIcon(entry)}
+          <span class="archive-name">${escapeHtml(entry.name)}</span>
+          <span class="archive-size">${entry.isDirectory ? `${entry.itemCount} item${entry.itemCount === 1 ? '' : 's'}` : formatBytes(entry.size)}</span>
+        </button>
+        ${entry.isDirectory ? '' : `<button type="button" class="btn-icon btn-sm archive-download" title="Download to this computer">${ICONS.download}</button>`}
+        ${state.isReadOnly ? '' : '<button type="button" class="btn btn-sm btn-secondary archive-extract" title="Extract next to the ZIP on the phone">Extract</button>'}
+      `;
+      row.querySelector('.archive-open').addEventListener('click', () => {
+        if (entry.isDirectory) openArchive(file, entry.entry);
+        else openPreviewModal(entry, { list: viewable, stack: true });
+      });
+      const download = row.querySelector('.archive-download');
+      if (download) download.addEventListener('click', () => triggerDownload(entry));
+      const extract = row.querySelector('.archive-extract');
+      if (extract) extract.addEventListener('click', () => extractFromArchive([entry.entry]));
+      dom.archiveList.appendChild(row);
+    });
+  }
+
+  async function extractFromArchive(entries) {
+    const { file } = state.archive;
+    const what = entries ? entries[0].split('/').pop() : file.name;
+    const done = await runJob(`Extracting ${what}`, () => api.startJob('/api/extract', { path: file.path, entries: entries || undefined }),
+      name => `Extracted to "${name}"`);
+    if (done && !entries) closeModal('archiveModal');
+  }
+
+  function promptCompress(files) {
+    const only = files.length === 1 ? files[0] : null;
+    const folderName = state.currentPath === state.rootPath ? 'archive' : state.currentPath.split('/').pop();
+    dom.compressNameInput.value = only ? (only.isDirectory ? only.name : only.name.replace(/\.[^.]+$/, '')) : folderName;
+    dom.compressSummary.textContent = only ? only.name : `${files.length} selected items`;
+    dom.btnSubmitCompress.onclick = async () => {
+      const name = dom.compressNameInput.value.trim() || 'archive';
+      closeModal('compressModal');
+      clearSelection();
+      await runJob(`Creating ${name.replace(/\.zip$/i, '')}.zip`, () => api.startJob('/api/compress', { paths: files.map(f => f.path), name }),
+        created => `Created "${created}"`);
+    };
+    openModal('compressModal');
+    setTimeout(() => dom.compressNameInput.select(), 100);
+  }
+
+  /** Follows work the phone does in the background. Returns whether it finished. */
+  async function runJob(title, start, doneMessage) {
+    let id = null;
+    let cancelled = false;
+    dom.jobTitle.textContent = title;
+    dom.jobCurrent.textContent = 'Starting...';
+    dom.jobBar.style.width = '0%';
+    dom.jobPercent.textContent = '0%';
+    dom.jobSize.textContent = '';
+    dom.btnCancelJob.disabled = false;
+    dom.btnCancelJob.onclick = () => {
+      cancelled = true;
+      dom.btnCancelJob.disabled = true;
+      if (id) api.cancelJob(id).catch(() => {});
+    };
+    openModal('jobModal', { stack: true });
+    state.jobRunning = true;
+    let finished = false;
+    try {
+      id = await start();
+      if (cancelled) await api.cancelJob(id);
+      let misses = 0;
+      for (;;) {
+        await sleep(300);
+        let job;
+        try {
+          job = await api.getJob(id);
+          misses = 0;
+        } catch (e) {
+          if (++misses >= 10) throw new Error('Lost the connection to the phone');
+          continue;
+        }
+        const percent = job.total > 0 ? Math.floor(job.done / job.total * 100) : 0;
+        dom.jobBar.style.width = `${percent}%`;
+        dom.jobPercent.textContent = `${percent}%`;
+        dom.jobSize.textContent = `${formatBytes(job.done)} / ${formatBytes(job.total)}`;
+        if (job.current) dom.jobCurrent.textContent = job.current;
+        if (job.state === 'failed') throw new Error(job.message);
+        if (job.state === 'cancelled') { showToast('Cancelled', 'info'); break; }
+        if (job.state === 'done') { finished = true; showToast(doneMessage(job.message), 'success'); break; }
+      }
+    } catch (e) {
+      showToast(e.message, 'error', 6000);
+    }
+    state.jobRunning = false;
+    closeModal('jobModal');
+    loadDirectory(state.currentPath);
+    return finished;
   }
 
   // =========================================================================
@@ -1519,6 +1669,7 @@
     const count = state.selectedFiles.size;
     if (count > 0) {
       dom.selectionBar.classList.remove('hidden');
+      dom.btnBatchRename.classList.toggle('hidden', count !== 1);
       dom.selectionCountText.textContent = `${count} item${count > 1 ? 's' : ''} selected`;
 
       // Calculate total size of selected files
@@ -1541,20 +1692,24 @@
     let filesCount = 0;
     let totalBytes = 0;
 
+    let hiddenCount = 0;
     state.files.forEach(f => {
-      if (f.isDirectory) foldersCount++;
+      if (f.name.startsWith('.') && !state.showHidden) hiddenCount++;
+      else if (f.isDirectory) foldersCount++;
       else {
         filesCount++;
         totalBytes += f.size;
       }
     });
 
-    dom.statusItemCount.textContent = `${totalCount} items (${foldersCount} folders, ${filesCount} files)`;
+    const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    dom.statusItemCount.textContent = `${plural(foldersCount, 'folder')}, ${plural(filesCount, 'file')}` +
+      (hiddenCount ? ` (${hiddenCount} hidden)` : '');
     dom.statusFolderSize.textContent = formatBytes(totalBytes);
 
     if (state.searchQuery.trim() || state.categoryFilter !== 'all') {
       dom.statusFilteredCount.classList.remove('hidden');
-      dom.statusFilteredCount.textContent = `Showing ${filterCount} of ${totalCount}`;
+      dom.statusFilteredCount.textContent = `Showing ${filterCount} of ${totalCount - hiddenCount}`;
     } else {
       dom.statusFilteredCount.classList.add('hidden');
     }
@@ -1569,6 +1724,7 @@
 
     window.addEventListener('dragenter', (e) => {
       e.preventDefault();
+      if (state.draggingOut) return;
       dragCounter++;
       if (e.dataTransfer && e.dataTransfer.types && e.dataTransfer.types.includes('Files')) {
         dom.dropZoneOverlay.classList.add('active');
@@ -1585,232 +1741,338 @@
     });
 
     window.addEventListener('dragover', (e) => {
+      if (state.draggingOut) return; // The file is already on the phone, so it cannot be dropped here.
       e.preventDefault();
       if (e.dataTransfer) {
         e.dataTransfer.dropEffect = state.isReadOnly ? 'none' : 'copy';
       }
     });
 
-    window.addEventListener('drop', async (e) => {
+    window.addEventListener('drop', (e) => {
       e.preventDefault();
       dragCounter = 0;
       dom.dropZoneOverlay.classList.remove('active');
+      if (state.draggingOut || !e.dataTransfer) return;
+
+      // The browser only hands these out during the event itself, so collect them before any waiting.
+      const items = Array.from(e.dataTransfer.items || []).filter(item => item.kind === 'file');
+      const entries = items.map(item => item.webkitGetAsEntry && item.webkitGetAsEntry());
+      const looseFiles = Array.from(e.dataTransfer.files).map(f => ({ file: f, path: f.name }));
+      if (looseFiles.length === 0 && items.length === 0) return;
 
       if (state.isReadOnly) {
         showToast('Upload rejected: Server is in Read-Only mode', 'warning');
-        return;
-      }
-
-      if (!e.dataTransfer) return;
-
-      const items = e.dataTransfer.items;
-      if (items && items.length > 0) {
-        // Collect files recursively via webkitGetAsEntry
-        const filesToUpload = [];
-        const queue = [];
-
-        for (let i = 0; i < items.length; i++) {
-          const entry = items[i].webkitGetAsEntry ? items[i].webkitGetAsEntry() : null;
-          if (entry) {
-            queue.push(traverseEntry(entry, ''));
-          } else {
-            const f = items[i].getAsFile();
-            if (f) filesToUpload.push({ file: f, path: f.name });
-          }
-        }
-
-        if (queue.length > 0) {
-          const results = await Promise.all(queue);
-          results.flat().forEach(item => {
-            if (item) filesToUpload.push(item);
-          });
-        }
-
-        if (filesToUpload.length > 0) {
-          startUpload(filesToUpload);
-        }
-      } else if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        const list = Array.from(e.dataTransfer.files).map(f => ({ file: f, path: f.name }));
-        startUpload(list);
+      } else if (entries.some(entry => entry && entry.isDirectory)) {
+        uploadDropped(entries.filter(Boolean));
+      } else {
+        startUpload(looseFiles);
       }
     });
   }
 
   /**
-   * Traverse directory entries recursively
+   * Chrome and Edge download a file that is dragged to the desktop. Others would only drop a link,
+   * so there the Download button stays the way to do it. On a phone it would block long presses.
    */
-  async function traverseEntry(entry, path) {
-    if (entry.isFile) {
-      return new Promise((resolve) => {
-        entry.file((file) => {
-          resolve([{ file, path: path ? `${path}/${file.name}` : file.name }]);
-        }, () => resolve([]));
-      });
-    } else if (entry.isDirectory) {
-      const dirReader = entry.createReader();
-      const entries = [];
+  const canDragOut = /Chrome\//.test(navigator.userAgent) && !/Android/.test(navigator.userAgent);
 
-      const readEntries = () => {
-        return new Promise((resolve) => {
-          dirReader.readEntries(async (results) => {
-            if (!results.length) {
-              resolve(entries);
-            } else {
-              for (const child of results) {
-                const subEntries = await traverseEntry(child, path ? `${path}/${entry.name}` : entry.name);
-                entries.push(...subEntries);
-              }
-              resolve(readEntries());
-            }
-          }, () => resolve(entries));
-        });
-      };
+  function initDragOut() {
+    if (!canDragOut) return;
+    const onStart = (e) => {
+      const row = e.target.closest && e.target.closest('[data-path]');
+      const file = row && state.files.find(f => f.path === row.getAttribute('data-path'));
+      if (!file) return;
 
-      return await readEntries();
+      const group = state.selectedFiles.has(file.path) ? state.files.filter(f => state.selectedFiles.has(f.path)) : [file];
+      let name = file.name;
+      let url = api.getDownloadUrl(file.path);
+      if (group.length > 1) {
+        name = `${group.length} files.zip`;
+        url = api.getZipUrl(state.currentPath, group.map(f => f.path));
+      } else if (file.isDirectory) {
+        name = `${file.name}.zip`;
+        url = api.getZipUrl(file.path);
+      }
+      if (url.length > 7000) {
+        // The phone cannot take a longer address.
+        e.preventDefault();
+        showToast('Too many items to drag at once. Create a ZIP first.', 'warning');
+        return;
+      }
+      const mime = name.endsWith('.zip') ? 'application/zip' : (file.mime || 'application/octet-stream');
+      url = window.location.origin + url;
+      state.draggingOut = true;
+      // On the row itself: if the list is redrawn meanwhile, the event no longer reaches the window.
+      row.addEventListener('dragend', () => { state.draggingOut = false; }, { once: true });
+      e.dataTransfer.effectAllowed = 'copy';
+      e.dataTransfer.setData('DownloadURL', `${mime}:${name.replace(/[:/\\]/g, '_')}:${url}`);
+      e.dataTransfer.setData('text/uri-list', url);
+    };
+    for (const view of [dom.fileTableBody, dom.gridViewContainer]) {
+      view.addEventListener('dragstart', onStart);
     }
-    return [];
   }
 
+  /** Reads dropped folders with everything in them, then uploads. */
+  async function uploadDropped(entries) {
+    if (isBusy()) {
+      showToast('Wait for the current transfer to finish first', 'warning');
+      return;
+    }
+    const scan = { cancelled: false };
+    state.uploadController = { abort() { scan.cancelled = true; } };
+    showUploadDialog('Reading folder...', '');
+
+    const found = await readEntries(entries, scan, count => {
+      dom.uploadModalSubtitle.textContent = `${count.toLocaleString()} files found`;
+    });
+    state.uploadController = null;
+    if (scan.cancelled) {
+      closeModal('uploadModal');
+      showToast('Upload cancelled', 'warning');
+      return;
+    }
+    startUpload(found.files, found);
+  }
+
+  /** Lists the files, the empty folders and what could not be read, each with its path from the drop. */
+  async function readEntries(entries, scan, onProgress) {
+    const files = [];
+    const folders = [];
+    const unreadable = [];
+    const queue = entries.map(entry => ({ entry, path: entry.name }));
+
+    const readFile = (entry) => new Promise((resolve, reject) => entry.file(resolve, reject));
+    const readFolder = async (entry) => {
+      const reader = entry.createReader();
+      const children = [];
+      for (;;) {
+        // Chromium returns at most 100 entries per call, and an empty list at the end.
+        const part = await new Promise((resolve, reject) => reader.readEntries(resolve, reject));
+        if (part.length === 0) return children;
+        children.push(...part);
+      }
+    };
+
+    let next = 0;
+    while (next < queue.length && !scan.cancelled) {
+      const batch = queue.slice(next, next + 50);
+      next += batch.length; // The queue grows while the batch is read
+      await Promise.all(batch.map(async ({ entry, path }) => {
+        try {
+          if (entry.isFile) {
+            files.push({ file: await readFile(entry), path });
+          } else {
+            const children = await readFolder(entry);
+            if (children.length === 0) folders.push(path);
+            children.forEach(child => queue.push({ entry: child, path: `${path}/${child.name}` }));
+          }
+        } catch (_) {
+          unreadable.push(path);
+        }
+      }));
+      onProgress(files.length);
+    }
+    return { files, folders, unreadable };
+  }
+
+  function showUploadDialog(title, subtitle) {
+    openModal('uploadModal');
+    dom.uploadModalTitle.textContent = title;
+    dom.uploadModalSubtitle.textContent = subtitle;
+    dom.uploadProgressBar.style.width = '0%';
+    dom.uploadTotalPercent.textContent = '0%';
+    dom.uploadTotalSpeed.textContent = '';
+    dom.uploadTotalEta.textContent = '';
+    dom.uploadProcessedCount.textContent = '';
+    dom.uploadProcessedSize.textContent = '';
+    dom.uploadFileList.innerHTML = '';
+    dom.btnCancelUpload.textContent = 'Cancel upload';
+  }
+
+  const PARALLEL_UPLOADS = 3; // Browsers allow 6 connections to one address, and the page needs some itself.
+  const MAX_UPLOAD_ROWS = 100;
+
   /**
-   * Upload File List with Progress Tracking & Cancellation
+   * Uploads files with one request each, sent as they are: any size works, and one failure does not
+   * lose the rest. `folders` are empty folders to create, `unreadable` what the browser could not open.
    */
-  function startUpload(fileObjects) {
+  async function startUpload(files, { folders = [], unreadable = [] } = {}) {
     if (state.isReadOnly) {
       showToast('Cannot upload: Read-Only mode is enabled', 'warning');
       return;
     }
-    if (!fileObjects || fileObjects.length === 0) return;
+    if (files.length + folders.length + unreadable.length === 0) return;
+    if (isBusy()) {
+      showToast('Wait for the current transfer to finish first', 'warning');
+      return;
+    }
 
-    openModal('uploadModal');
+    const destination = state.currentPath;
+    const count = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? '' : 's'}`;
+    const what = files.length ? count(files.length, 'file') : count(folders.length, 'folder');
+    const totalBytes = files.reduce((sum, item) => sum + item.file.size, 0);
+    showUploadDialog(`Uploading ${what}`, `To ${destination}`);
 
-    const totalFiles = fileObjects.length;
-    let totalBytes = 0;
-    fileObjects.forEach(item => {
-      totalBytes += item.file.size;
-    });
+    const active = new Map(); // Running request -> bytes sent
+    const upload = { cancelled: false, lost: false };
+    state.uploadController = {
+      abort() {
+        upload.cancelled = true;
+        active.forEach((_, xhr) => xhr.abort());
+      }
+    };
 
-    dom.uploadModalTitle.textContent = `Uploading ${totalFiles} File${totalFiles > 1 ? 's' : ''}`;
-    dom.uploadModalSubtitle.textContent = `Destination: ${state.currentPath}`;
-    dom.uploadProgressBar.style.width = '0%';
-    dom.uploadTotalPercent.textContent = '0%';
-    dom.uploadTotalSpeed.textContent = 'Calculating...';
-    dom.uploadTotalEta.textContent = 'ETA: --';
-    dom.uploadProcessedCount.textContent = `0 / ${totalFiles} files`;
-    dom.uploadProcessedSize.textContent = `0 B / ${formatBytes(totalBytes)}`;
-
-    // Populate file queue list UI
-    dom.uploadFileList.innerHTML = '';
-    const rows = fileObjects.map((item, idx) => {
+    // Thousands of rows would make the page slow, so finished ones make room for new ones.
+    const addRow = (path) => {
+      if (dom.uploadFileList.children.length >= MAX_UPLOAD_ROWS) {
+        const done = dom.uploadFileList.querySelector('.is-done');
+        if (done) done.parentElement.remove();
+      }
       const row = document.createElement('div');
       row.className = 'upload-item-row';
       row.innerHTML = `
-        <div class="upload-item-name" title="${escapeHtml(item.path)}">${escapeHtml(item.path)}</div>
-        <div class="upload-item-status" id="uploadStatus_${idx}">Pending (${formatBytes(item.file.size)})</div>
+        <div class="upload-item-name" title="${escapeHtml(path)}">${escapeHtml(path)}</div>
+        <div class="upload-item-status">Uploading...</div>
       `;
       dom.uploadFileList.appendChild(row);
-      return row;
+      return row.lastElementChild;
+    };
+    const finishRow = (status, text, ok) => {
+      status.textContent = text;
+      status.classList.add(ok ? 'is-done' : 'is-failed');
+    };
+
+    let finishedBytes = 0;
+    let succeeded = 0;
+    let failed = 0;
+    let shownAt = 0;
+    let speed = 0;
+    let lastBytes = 0;
+    let lastTime = Date.now();
+    const showProgress = (force) => {
+      const now = Date.now();
+      if (!force && now - shownAt < 100) return;
+      shownAt = now;
+      let bytes = finishedBytes;
+      active.forEach(sent => { bytes += sent; });
+      const ratio = totalBytes > 0 ? bytes / totalBytes : (succeeded + failed) / Math.max(1, files.length);
+      const percent = Math.min(100, Math.floor(ratio * 100));
+      dom.uploadProgressBar.style.width = `${percent}%`;
+      dom.uploadTotalPercent.textContent = `${percent}%`;
+      dom.uploadProcessedCount.textContent = `${(succeeded + failed).toLocaleString()} / ${count(files.length, 'file')}`;
+      dom.uploadProcessedSize.textContent = `${formatBytes(bytes)} / ${formatBytes(totalBytes)}`;
+      dom.uploadFileList.scrollTop = dom.uploadFileList.scrollHeight;
+      if (now - lastTime >= 700) {
+        const latest = (bytes - lastBytes) / ((now - lastTime) / 1000);
+        speed = speed ? speed * 0.6 + latest * 0.4 : latest;
+        lastBytes = bytes;
+        lastTime = now;
+        const eta = speed > 0 ? Math.round((totalBytes - bytes) / speed) : 0;
+        dom.uploadTotalSpeed.textContent = `${formatBytes(speed)}/s`;
+        dom.uploadTotalEta.textContent = eta < 60 ? `${eta}s left` : `${Math.round(eta / 60)} min left`;
+      }
+    };
+
+    const send = (item) => new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      active.set(xhr, 0);
+      xhr.upload.addEventListener('progress', e => { active.set(xhr, e.loaded); showProgress(); });
+      const fail = (message, isLost) => reject(Object.assign(new Error(message), { isLost }));
+      xhr.addEventListener('load', () => {
+        active.delete(xhr); // Its bytes count as finished from here on
+        let body = {};
+        try { body = JSON.parse(xhr.responseText); } catch (_) { /* No details */ }
+        if (xhr.status === 200) resolve(body);
+        else fail(body.error || `Error ${xhr.status}`, xhr.status === 401);
+      });
+      xhr.addEventListener('error', () => fail('Connection lost', true));
+      xhr.addEventListener('abort', () => fail('Cancelled', false));
+      xhr.addEventListener('loadend', () => active.delete(xhr));
+      xhr.open('POST', `/api/upload?path=${encodeURIComponent(destination)}&name=${encodeURIComponent(item.path)}`);
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.send(item.file);
     });
 
-    const formData = new FormData();
-    fileObjects.forEach(item => {
-      // Pass relativePath if folder upload
-      formData.append('file', item.file, item.path);
-    });
-
-    const xhr = new XMLHttpRequest();
-    state.uploadController = xhr;
-
-    const startTime = Date.now();
-    let lastLoaded = 0;
-    let lastTime = startTime;
-
-    xhr.upload.addEventListener('progress', (e) => {
-      if (e.lengthComputable) {
-        const percent = Math.round((e.loaded / e.total) * 100);
-        dom.uploadProgressBar.style.width = `${percent}%`;
-        dom.uploadTotalPercent.textContent = `${percent}%`;
-        dom.uploadProcessedSize.textContent = `${formatBytes(e.loaded)} / ${formatBytes(e.total)}`;
-
-        // Calculate upload speed
-        const now = Date.now();
-        const timeDiff = (now - lastTime) / 1000;
-        if (timeDiff >= 0.5) {
-          const bytesDiff = e.loaded - lastLoaded;
-          const speedBytesPerSec = bytesDiff / timeDiff;
-          dom.uploadTotalSpeed.textContent = `${formatBytes(speedBytesPerSec)}/s`;
-
-          // ETA
-          const remainingBytes = e.total - e.loaded;
-          if (speedBytesPerSec > 0) {
-            const etaSec = Math.round(remainingBytes / speedBytesPerSec);
-            dom.uploadTotalEta.textContent = etaSec < 60 ? `ETA: ${etaSec}s` : `ETA: ${Math.round(etaSec / 60)}m`;
-          }
-          lastLoaded = e.loaded;
-          lastTime = now;
+    let next = 0;
+    let lostInARow = 0;
+    const work = async () => {
+      while (next < files.length && !upload.cancelled && !upload.lost) {
+        const item = files[next++];
+        const status = addRow(item.path);
+        try {
+          const saved = await send(item);
+          succeeded++;
+          lostInARow = 0;
+          const renamed = saved.name && saved.name !== item.path.split('/').pop();
+          finishRow(status, renamed ? `Saved as ${saved.name}` : 'Done', true);
+        } catch (e) {
+          if (upload.cancelled) return;
+          failed++;
+          finishRow(status, e.message, false);
+          // Do not try thousands of files when the phone is gone.
+          if (e.isLost && ++lostInARow >= 5) upload.lost = true;
         }
+        finishedBytes += item.file.size;
+        showProgress();
       }
-    });
+    };
 
-    xhr.addEventListener('load', () => {
-      state.uploadController = null;
-      if (xhr.status >= 200 && xhr.status < 300) {
-        dom.uploadProgressBar.style.width = '100%';
-        dom.uploadTotalPercent.textContent = '100%';
-        dom.uploadProcessedCount.textContent = `${totalFiles} / ${totalFiles} files`;
-        showToast(`Successfully uploaded ${totalFiles} item${totalFiles > 1 ? 's' : ''}`, 'success');
-        setTimeout(() => {
-          closeModal();
-          loadDirectory(state.currentPath);
-        }, 700);
-      } else {
-        showToast(`Upload failed (${xhr.status}): ${xhr.statusText || 'Server error'}`, 'error');
-        dom.uploadModalTitle.textContent = 'Upload Failed';
+    unreadable.forEach(path => finishRow(addRow(path), 'Could not be read', false));
+    showProgress(true);
+    await Promise.all(Array.from({ length: PARALLEL_UPLOADS }, work));
+    let foldersMade = 0;
+    for (const path of folders) {
+      if (upload.cancelled || upload.lost) break;
+      try {
+        await api.request('/api/mkdir', { method: 'POST', body: JSON.stringify({ path: `${destination}/${path}` }) });
+        foldersMade++;
+      } catch (e) {
+        finishRow(addRow(path), e.message, false);
       }
-    });
-
-    xhr.addEventListener('error', () => {
-      state.uploadController = null;
-      showToast('Network error during file upload', 'error');
-      dom.uploadModalTitle.textContent = 'Upload Failed';
-    });
-
-    xhr.addEventListener('abort', () => {
-      state.uploadController = null;
-      showToast('Upload was cancelled', 'warning');
-      closeModal();
-    });
-
-    const uploadUrl = `/api/upload?path=${encodeURIComponent(state.currentPath)}`;
-    xhr.open('POST', uploadUrl, true);
-    if (state.authToken) {
-      xhr.setRequestHeader('X-PIN', state.authToken);
-      xhr.setRequestHeader('Authorization', `Bearer ${state.authToken}`);
     }
-    xhr.send(formData);
+    state.uploadController = null;
+    showProgress(true);
+    loadDirectory(state.currentPath);
+
+    const missing = files.length - succeeded + folders.length - foldersMade + unreadable.length;
+    if (upload.cancelled) {
+      showToast(succeeded ? `Upload cancelled after ${succeeded} of ${count(files.length, 'file')}` : 'Upload cancelled', 'warning');
+      closeModal('uploadModal');
+    } else if (missing) {
+      // Keep the list open, so it is clear what is missing.
+      dom.uploadModalTitle.textContent = upload.lost
+        ? `Connection lost: ${missing.toLocaleString()} not uploaded`
+        : `${missing.toLocaleString()} of ${(files.length + folders.length + unreadable.length).toLocaleString()} items failed`;
+      dom.btnCancelUpload.textContent = 'Close';
+    } else {
+      dom.uploadProgressBar.style.width = '100%';
+      showToast(files.length ? `Uploaded ${what}` : `Created ${what}`, 'success');
+      await sleep(600);
+      if (!state.uploadController) closeModal('uploadModal');
+    }
   }
 
   // =========================================================================
   // Actions: Download, ZIP, Delete, Rename, New Folder
   // =========================================================================
 
-  function triggerDownload(filePath) {
-    const url = api.getDownloadUrl(filePath);
+  function triggerDownload(file) {
+    if (typeof file === 'string') file = { path: file };
+    startDownload(api.fileUrl(file, 'download'), file.url ? file.name : '');
+  }
+
+  function startDownload(url, name = '') {
     const a = document.createElement('a');
     a.href = url;
-    a.download = '';
+    a.download = name;
     document.body.appendChild(a);
     a.click();
-    document.body.removeChild(a);
+    a.remove();
   }
 
   function triggerDownloadZip(path, paths = null) {
-    const url = api.getZipUrl(path, paths);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = '';
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
+    startDownload(api.getZipUrl(path, paths));
   }
 
   function promptDelete(items) {
@@ -1934,13 +2196,12 @@
 
     const directUrl = window.location.origin + api.getDownloadUrl(file.path);
     dom.propDirectLink.value = directUrl;
+    dom.propLinkNote.classList.toggle('hidden', !state.pinRequired);
 
     dom.propIconWrap.innerHTML = getFileIcon(file);
 
     dom.btnCopyDirectLink.onclick = () => {
-      navigator.clipboard.writeText(directUrl).then(() => {
-        showToast('Direct URL copied to clipboard', 'success');
-      });
+      copyWithToast(directUrl, 'Link copied');
     };
 
     dom.btnDownloadFromProps.onclick = () => {
@@ -1958,54 +2219,68 @@
   // Universal File Preview Modal (Image, Audio, Video, Code, Markdown, PDF)
   // =========================================================================
 
-  async function openPreviewModal(file) {
+  function openPreviewModal(file, { list = [file], stack = false } = {}) {
+    state.previewList = list;
+    openModal('previewModal', { stack });
+    showPreview(file);
+  }
+
+  function stepPreview(step) {
+    const index = state.previewList.indexOf(state.previewFile);
+    const next = state.previewList[index + step];
+    if (next) showPreview(next);
+  }
+
+  async function showPreview(file) {
+    const token = ++state.previewToken;
+    clearPreview();
     state.previewFile = file;
     state.previewZoom = 1.0;
     state.previewPan = { x: 0, y: 0 };
     state.previewIsMdRaw = false;
 
+    const cat = getCategory(file);
+    const ext = (file.extension || getExtension(file.name)).toLowerCase();
+    const index = state.previewList.indexOf(file);
+    const position = state.previewList.length > 1 ? `${index + 1} of ${state.previewList.length} • ` : '';
     dom.previewTitle.textContent = file.name;
-    dom.previewSubtitle.textContent = `${formatBytes(file.size)} • ${file.mime || file.extension.toUpperCase()}`;
+    dom.previewSubtitle.textContent = `${position}${formatBytes(file.size)}${file.archive ? ' • inside ZIP' : ''}`;
     dom.previewFileIcon.innerHTML = getFileIcon(file);
 
-    // Reset controls visibility
     dom.imageZoomControls.classList.add('hidden');
     dom.btnToggleMdRaw.classList.add('hidden');
     dom.btnCopyTextContent.classList.add('hidden');
-
-    dom.btnPreviewDownload.onclick = () => triggerDownload(file.path);
-
-    const cat = getCategory(file);
-    const ext = (file.extension || getExtension(file.name)).toLowerCase();
+    dom.btnPreviewPrev.classList.toggle('hidden', state.previewList.length < 2);
+    dom.btnPreviewNext.classList.toggle('hidden', state.previewList.length < 2);
+    dom.btnPreviewPrev.disabled = index <= 0;
+    dom.btnPreviewNext.disabled = index === state.previewList.length - 1;
+    dom.btnPreviewOpenTab.classList.toggle('hidden', !!file.url || cat === 'other' || cat === 'apk' || cat === 'archive');
+    dom.btnPreviewOpenTab.href = file.url ? '#' : api.fileUrl(file);
+    dom.btnPreviewDownload.onclick = () => triggerDownload(file);
 
     dom.previewBody.innerHTML = '<div class="spinner"></div>';
-    openModal('previewModal');
-
     try {
-      if (cat === 'image') {
-        renderImagePreview(file);
-      } else if (cat === 'audio') {
-        renderAudioPreview(file);
-      } else if (cat === 'video') {
-        renderVideoPreview(file);
-      } else if (ext === 'md' || ext === 'markdown') {
-        await renderMarkdownPreview(file);
-      } else if (cat === 'pdf') {
-        renderPdfPreview(file);
-      } else if (cat === 'document' || ['txt', 'log', 'json', 'xml', 'js', 'ts', 'html', 'css', 'py', 'java', 'kt', 'c', 'cpp', 'sh', 'sql', 'php'].includes(ext)) {
-        await renderCodePreview(file, ext);
-      } else {
-        renderFallbackPreview(file);
-      }
+      if (cat === 'image') renderImagePreview(file);
+      else if (cat === 'audio') renderAudioPreview(file);
+      else if (cat === 'video') renderVideoPreview(file);
+      else if (cat === 'pdf') renderPdfPreview(file);
+      else if (ext === 'md' || ext === 'markdown') await renderMarkdownPreview(file, token);
+      else if (cat === 'document') await renderCodePreview(file, ext, token);
+      else renderFallbackPreview(file);
     } catch (e) {
-      dom.previewBody.innerHTML = `
-        <div class="state-container">
-          <h3 class="state-title">Preview Not Available</h3>
-          <p class="state-desc">${escapeHtml(e.message || 'Could not load preview for this file')}</p>
-          <button class="btn btn-primary" onclick="triggerDownload('${file.path}')">Download File</button>
-        </div>
-      `;
+      if (token === state.previewToken) renderFallbackPreview(file, e.message || 'Could not load this file');
     }
+  }
+
+  /** Stops playing and downloading whatever the preview shows. */
+  function clearPreview() {
+    dom.previewBody.querySelectorAll('audio, video').forEach(m => {
+      m.onerror = null;
+      m.pause();
+      m.removeAttribute('src');
+      m.load();
+    });
+    dom.previewBody.innerHTML = '';
   }
 
   /**
@@ -2015,211 +2290,247 @@
     dom.imageZoomControls.classList.remove('hidden');
     updateZoomDisplay();
 
-    const imgUrl = api.getDownloadUrl(file.path);
     dom.previewBody.innerHTML = `
-      <div class="preview-image-viewport" id="imageViewport">
-        <img id="previewImg" src="${imgUrl}" alt="${escapeHtml(file.name)}" draggable="false">
+      <div class="preview-image-viewport">
+        <img src="${escapeHtml(api.fileUrl(file))}" alt="${escapeHtml(file.name)}" draggable="false">
       </div>
     `;
+    const viewport = dom.previewBody.querySelector('.preview-image-viewport');
+    const img = viewport.querySelector('img');
 
-    const viewport = document.getElementById('imageViewport');
-    const img = document.getElementById('previewImg');
+    img.onerror = () => {
+      // Formats such as HEIC do not open in every browser, but the phone can make a small JPEG-like copy.
+      const canUseThumb = !file.archive && !file.url;
+      img.onerror = () => renderFallbackPreview(file, 'This browser cannot show this image format.');
+      if (canUseThumb) img.src = api.fileUrl(file, 'thumb');
+      else img.onerror();
+    };
 
+    const setZoom = (zoom) => {
+      state.previewZoom = Math.max(0.2, Math.min(6, zoom));
+      updateZoomDisplay();
+      updateTransform();
+    };
     const updateTransform = () => {
       img.style.transform = `translate(${state.previewPan.x}px, ${state.previewPan.y}px) scale(${state.previewZoom})`;
     };
 
-    // Zoom buttons
-    dom.btnZoomIn.onclick = () => {
-      state.previewZoom = Math.min(5.0, state.previewZoom + 0.25);
-      updateZoomDisplay();
-      updateTransform();
-    };
-
-    dom.btnZoomOut.onclick = () => {
-      state.previewZoom = Math.max(0.25, state.previewZoom - 0.25);
-      updateZoomDisplay();
-      updateTransform();
-    };
-
+    dom.btnZoomIn.onclick = () => setZoom(state.previewZoom + 0.25);
+    dom.btnZoomOut.onclick = () => setZoom(state.previewZoom - 0.25);
     dom.btnZoomReset.onclick = () => {
-      state.previewZoom = 1.0;
       state.previewPan = { x: 0, y: 0 };
-      updateZoomDisplay();
-      updateTransform();
+      setZoom(1);
     };
-
-    // Mouse wheel zoom
     viewport.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const delta = e.deltaY < 0 ? 0.15 : -0.15;
-      state.previewZoom = Math.max(0.2, Math.min(6.0, state.previewZoom + delta));
-      updateZoomDisplay();
-      updateTransform();
+      setZoom(state.previewZoom + (e.deltaY < 0 ? 0.15 : -0.15));
     }, { passive: false });
 
     // Drag to pan
-    let isDragging = false;
-    let startX = 0, startY = 0;
-
-    viewport.addEventListener('mousedown', (e) => {
-      isDragging = true;
+    let start = null;
+    viewport.addEventListener('pointerdown', (e) => {
+      start = { x: e.clientX - state.previewPan.x, y: e.clientY - state.previewPan.y };
+      viewport.setPointerCapture(e.pointerId);
       viewport.classList.add('is-dragging');
-      startX = e.clientX - state.previewPan.x;
-      startY = e.clientY - state.previewPan.y;
     });
-
-    window.addEventListener('mousemove', (e) => {
-      if (!isDragging) return;
-      state.previewPan.x = e.clientX - startX;
-      state.previewPan.y = e.clientY - startY;
+    viewport.addEventListener('pointermove', (e) => {
+      if (!start) return;
+      state.previewPan = { x: e.clientX - start.x, y: e.clientY - start.y };
       updateTransform();
     });
-
-    window.addEventListener('mouseup', () => {
-      isDragging = false;
+    ['pointerup', 'pointercancel'].forEach(name => viewport.addEventListener(name, () => {
+      start = null;
       viewport.classList.remove('is-dragging');
-    });
+    }));
   }
 
   function updateZoomDisplay() {
     dom.zoomPercent.textContent = `${Math.round(state.previewZoom * 100)}%`;
   }
 
-  /**
-   * Render Audio Player
-   */
-  function renderAudioPreview(file) {
-    const audioUrl = api.getDownloadUrl(file.path);
-    dom.previewBody.innerHTML = `
-      <div class="preview-audio-container">
-        <div class="audio-disk-art" id="audioDisk">
-          ${ICONS.audio}
-        </div>
-        <div class="audio-meta-name">${escapeHtml(file.name)}</div>
-        <audio id="audioEl" class="audio-player-element" controls autoplay src="${audioUrl}"></audio>
-      </div>
-    `;
-
-    const audioEl = document.getElementById('audioEl');
-    const disk = document.getElementById('audioDisk');
-    if (audioEl && disk) {
-      audioEl.addEventListener('play', () => disk.classList.add('playing'));
-      audioEl.addEventListener('pause', () => disk.classList.remove('playing'));
-      audioEl.addEventListener('ended', () => disk.classList.remove('playing'));
-    }
+  /** A video that was compressed inside its ZIP has to be unpacked up to the chosen moment. */
+  function archiveMediaNote(file) {
+    return file.archive && !file.stored
+      ? '<p class="preview-note">This file is compressed inside the ZIP, so skipping ahead can be slow. Extract it for smooth playback.</p>'
+      : '';
   }
 
   /**
-   * Render HTML5 Video Player
+   * Render Audio Player (streams while playing)
    */
-  function renderVideoPreview(file) {
-    const videoUrl = api.getDownloadUrl(file.path);
+  function renderAudioPreview(file) {
     dom.previewBody.innerHTML = `
-      <div class="preview-video-container">
-        <video controls autoplay playsinline src="${videoUrl}">
-          Your browser does not support HTML5 video playback.
-        </video>
+      <div class="preview-audio-container">
+        <div class="audio-disk-art">${ICONS.audio}</div>
+        <div class="audio-meta-name">${escapeHtml(file.name)}</div>
+        <audio class="audio-player-element" controls autoplay preload="metadata" src="${escapeHtml(api.fileUrl(file))}"></audio>
+        ${archiveMediaNote(file)}
       </div>
     `;
+    const audio = dom.previewBody.querySelector('audio');
+    const disk = dom.previewBody.querySelector('.audio-disk-art');
+    audio.onerror = () => renderFallbackPreview(file, 'This browser cannot play this audio format. Download it to play it in another app.');
+    audio.addEventListener('play', () => disk.classList.add('playing'));
+    audio.addEventListener('pause', () => disk.classList.remove('playing'));
+  }
+
+  /**
+   * Render HTML5 Video Player (streams while playing)
+   */
+  function renderVideoPreview(file) {
+    dom.previewBody.innerHTML = `
+      <div class="preview-video-container">
+        <video controls autoplay playsinline preload="metadata" src="${escapeHtml(api.fileUrl(file))}"></video>
+        ${archiveMediaNote(file)}
+      </div>
+    `;
+    dom.previewBody.querySelector('video').onerror = () =>
+      renderFallbackPreview(file, 'This browser cannot play this video format. Download it to play it in another app.');
   }
 
   /**
    * Render PDF Viewer
    */
   function renderPdfPreview(file) {
-    const pdfUrl = api.getDownloadUrl(file.path);
     dom.previewBody.innerHTML = `
-      <iframe class="pdf-viewer-frame" src="${pdfUrl}" title="${escapeHtml(file.name)}"></iframe>
+      <iframe class="pdf-viewer-frame" src="${escapeHtml(api.fileUrl(file))}" title="${escapeHtml(file.name)}"></iframe>
     `;
+  }
+
+  /** Reads a text file piece by piece, so that a huge log opens as fast as a small note. */
+  const TEXT_CHUNK_BYTES = 512 * 1024;
+  function createTextReader(file) {
+    let offset = 0;
+    let decoder = null;
+    return {
+      get offset() { return offset; },
+      get done() { return offset >= file.size; },
+      async next() {
+        if (this.done) return '';
+        const bytes = await api.fetchBytes(file, offset, TEXT_CHUNK_BYTES);
+        if (!decoder) {
+          const encoding = bytes[0] === 0xFF && bytes[1] === 0xFE ? 'utf-16le' : bytes[0] === 0xFE && bytes[1] === 0xFF ? 'utf-16be' : 'utf-8';
+          decoder = new TextDecoder(encoding);
+        }
+        offset = bytes.length ? offset + bytes.length : file.size;
+        return decoder.decode(bytes, { stream: !this.done });
+      }
+    };
+  }
+
+  function setupCopyButton(getText, isPartial) {
+    dom.btnCopyTextContent.classList.remove('hidden');
+    dom.btnCopyTextContent.onclick = () =>
+      copyWithToast(getText(), isPartial() ? 'Copied the part that is loaded' : 'Text copied');
   }
 
   /**
    * Render Code / Text with Syntax Highlighting and Line Numbers
    */
-  async function renderCodePreview(file, ext) {
-    dom.btnCopyTextContent.classList.remove('hidden');
-    const text = await api.fetchTextContent(file.path);
-    state.previewRawText = text;
-
-    dom.btnCopyTextContent.onclick = () => {
-      navigator.clipboard.writeText(text).then(() => {
-        showToast('File content copied to clipboard', 'success');
-      });
-    };
-
-    const lines = text.split('\n');
-    let gutterHtml = '';
-    let contentHtml = '';
-
-    for (let i = 0; i < lines.length; i++) {
-      gutterHtml += `<span class="code-gutter-line">${i + 1}</span>`;
-      const highlighted = highlightCodeSyntax(escapeHtml(lines[i]), ext);
-      contentHtml += `<span class="code-line">${highlighted || '&nbsp;'}</span>`;
-    }
+  async function renderCodePreview(file, ext, token) {
+    const reader = createTextReader(file);
+    let text = '';
+    let lineNumber = 0;
+    let rest = ''; // A line cut off by the end of a chunk
 
     dom.previewBody.innerHTML = `
-      <div class="code-viewer-container">
-        <div class="code-gutter">${gutterHtml}</div>
-        <div class="code-content-wrap">${contentHtml}</div>
+      <div class="text-preview">
+        <div class="code-viewer-container">
+          <div class="code-gutter"></div>
+          <div class="code-content-wrap"></div>
+        </div>
+        <div class="text-preview-more hidden">
+          <span></span>
+          <button type="button" class="btn btn-sm btn-secondary">Load more</button>
+        </div>
       </div>
     `;
+    const gutter = dom.previewBody.querySelector('.code-gutter');
+    const content = dom.previewBody.querySelector('.code-content-wrap');
+    const more = dom.previewBody.querySelector('.text-preview-more');
+    const moreButton = more.querySelector('button');
+
+    const load = async () => {
+      const chunk = await reader.next();
+      if (token !== state.previewToken) return;
+      text += chunk;
+      const lines = (rest + chunk).split('\n');
+      rest = reader.done ? '' : lines.pop();
+      let gutterHtml = '';
+      let contentHtml = '';
+      for (const line of lines) {
+        gutterHtml += `<span class="code-gutter-line">${++lineNumber}</span>`;
+        contentHtml += `<span class="code-line">${highlightCodeSyntax(line.replace(/\r$/, ''), ext) || '&nbsp;'}</span>`;
+      }
+      gutter.insertAdjacentHTML('beforeend', gutterHtml);
+      content.insertAdjacentHTML('beforeend', contentHtml);
+      more.classList.toggle('hidden', reader.done);
+      more.querySelector('span').textContent = `Showing the first ${formatBytes(reader.offset)} of ${formatBytes(file.size)}`;
+    };
+    moreButton.onclick = async () => {
+      moreButton.disabled = true;
+      try { await load(); } catch (e) { showToast(e.message, 'error'); }
+      moreButton.disabled = false;
+    };
+
+    await load();
+    if (token === state.previewToken) setupCopyButton(() => text, () => !reader.done);
   }
 
   /**
    * Render Markdown with Rendered / Raw toggle
    */
-  async function renderMarkdownPreview(file) {
-    dom.btnToggleMdRaw.classList.remove('hidden');
-    dom.btnCopyTextContent.classList.remove('hidden');
+  async function renderMarkdownPreview(file, token) {
+    const reader = createTextReader(file);
+    const text = await reader.next();
+    if (token !== state.previewToken) return;
 
-    const text = await api.fetchTextContent(file.path);
-    state.previewRawText = text;
-
-    dom.btnCopyTextContent.onclick = () => {
-      navigator.clipboard.writeText(text).then(() => {
-        showToast('Markdown source copied to clipboard', 'success');
-      });
-    };
-
-    const render = () => {
+    const render = async () => {
+      dom.btnToggleMdRaw.textContent = state.previewIsMdRaw ? 'Preview' : 'Source';
       if (state.previewIsMdRaw) {
-        dom.btnToggleMdRaw.textContent = 'Preview';
-        renderCodePreview(file, 'md');
-      } else {
-        dom.btnToggleMdRaw.textContent = 'Source';
-        const parsedHtml = parseMarkdown(text);
-        dom.previewBody.innerHTML = `
-          <div class="markdown-preview-container prose">
-            ${parsedHtml}
-          </div>
-        `;
+        await renderCodePreview(file, 'md', token);
+        return;
       }
+      dom.previewBody.innerHTML = `
+        <div class="markdown-preview-container prose">
+          ${parseMarkdown(text)}
+          ${reader.done ? '' : `<p class="preview-note">Showing the first ${formatBytes(reader.offset)}. Use Source to read the rest.</p>`}
+        </div>
+      `;
+      setupCopyButton(() => text, () => !reader.done);
     };
-
+    dom.btnToggleMdRaw.classList.remove('hidden');
     dom.btnToggleMdRaw.onclick = () => {
       state.previewIsMdRaw = !state.previewIsMdRaw;
-      render();
+      render().catch(e => showToast(e.message, 'error'));
     };
-
-    render();
+    await render();
   }
 
   /**
    * Render Unsupported File Fallback
    */
-  function renderFallbackPreview(file) {
+  function renderFallbackPreview(file, reason = 'There is no preview for this type of file.') {
+    clearPreview();
+    dom.imageZoomControls.classList.add('hidden');
+    const canReadAsText = !file.url && getCategory(file) === 'other';
     dom.previewBody.innerHTML = `
       <div class="preview-fallback-container">
         <div class="preview-fallback-icon">${getFileIcon(file)}</div>
         <div class="preview-fallback-title">${escapeHtml(file.name)}</div>
-        <div class="preview-fallback-sub">${formatBytes(file.size)} • ${file.mime || 'Binary File'}</div>
-        <button class="btn btn-primary" onclick="triggerDownload('${file.path}')">
-          ${ICONS.download}
-          <span>Download File</span>
-        </button>
+        <div class="preview-fallback-sub">${escapeHtml(reason)}</div>
+        <div class="preview-fallback-actions">
+          <button type="button" class="btn btn-primary fallback-download">${ICONS.download}<span>Download (${formatBytes(file.size)})</span></button>
+          ${canReadAsText ? '<button type="button" class="btn btn-secondary fallback-text">Open as text</button>' : ''}
+        </div>
       </div>
     `;
+    dom.previewBody.querySelector('.fallback-download').onclick = () => triggerDownload(file);
+    const asText = dom.previewBody.querySelector('.fallback-text');
+    if (asText) {
+      asText.onclick = () => renderCodePreview(file, 'txt', state.previewToken)
+        .catch(e => renderFallbackPreview(file, e.message));
+    }
   }
 
   // =========================================================================
@@ -2229,27 +2540,21 @@
   /**
    * Lightweight pure Vanilla regex syntax highlighter
    */
-  function highlightCodeSyntax(escapedLine, ext) {
-    if (!escapedLine) return '';
+  function highlightCodeSyntax(line, ext) {
+    // Very long lines (minified files) would take seconds to color.
+    if (!CODE_EXTENSIONS.includes(ext) || line.length > 5000) return escapeHtml(line);
+    if (/^\s*(\/\/|#|--)/.test(line)) return `<span class="token-comment">${escapeHtml(line)}</span>`;
 
-    // Comment highlight
-    if (escapedLine.trim().startsWith('//') || escapedLine.trim().startsWith('#') || escapedLine.trim().startsWith('--')) {
-      return `<span class="token-comment">${escapedLine}</span>`;
+    // One pass over the raw text, so the markup added for one token is never colored as another.
+    const tokens = /("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`)|\b(const|let|var|function|return|if|else|for|while|switch|case|break|continue|import|export|from|default|class|extends|new|this|async|await|try|catch|finally|throw|typeof|instanceof|void|null|undefined|true|false|public|private|protected|static|final|override|fun|val|package|interface|def|elif|None|True|False)\b|\b(\d+(?:\.\d+)?)\b/g;
+    let html = '';
+    let last = 0;
+    for (const m of line.matchAll(tokens)) {
+      const kind = m[1] ? 'string' : m[2] ? 'keyword' : 'number';
+      html += `${escapeHtml(line.slice(last, m.index))}<span class="token-${kind}">${escapeHtml(m[0])}</span>`;
+      last = m.index + m[0].length;
     }
-
-    let res = escapedLine;
-
-    // Strings
-    res = res.replace(/(&quot;.*?&quot;|&#039;.*?&#039;|`.*?`)/g, '<span class="token-string">$1</span>');
-
-    // Keywords
-    const keywords = /\b(const|let|var|function|return|if|else|for|while|switch|case|break|continue|import|export|from|default|class|extends|new|this|async|await|try|catch|finally|throw|typeof|instanceof|void|null|undefined|true|false|public|private|protected|static|final|override|fun|val|package|interface)\b/g;
-    res = res.replace(keywords, '<span class="token-keyword">$1</span>');
-
-    // Numbers
-    res = res.replace(/\b(\d+(\.\d+)?)\b/g, '<span class="token-number">$1</span>');
-
-    return res;
+    return html + escapeHtml(line.slice(last));
   }
 
   /**
@@ -2288,7 +2593,7 @@
     html = html.replace(/<\/ul>\s?<ul>/g, '');
 
     // Links [text](url)
-    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+    html = html.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
 
     // Paragraphs
     html = html.split('\n\n').map(p => {
@@ -2307,10 +2612,23 @@
 
   const modalStack = [];
 
+  /** Uploads and ZIP work must stay visible until they are done. */
+  function isBusy() {
+    return !!state.uploadController || state.jobRunning;
+  }
+
+  function canClose(modalId) {
+    if (modalId === 'pinModal') return !state.pinRequired || state.isAuthenticated;
+    if (modalId === 'uploadModal') return !state.uploadController;
+    if (modalId === 'jobModal') return !state.jobRunning;
+    return true;
+  }
+
   function openModal(modalId, options = {}) {
     const modal = document.getElementById(modalId);
     if (!modal) return;
     if (!options.stack) {
+      if (isBusy() && !['uploadModal', 'pinModal'].includes(modalId)) return;
       while (modalStack.length > 0) {
         closeModal();
       }
@@ -2319,6 +2637,7 @@
     if (!modalStack.includes(modalId)) {
       modalStack.push(modalId);
     }
+    modal.style.zIndex = 1000 + modalStack.length;
     state.activeModal = modalId;
   }
 
@@ -2335,12 +2654,10 @@
       const modal = document.getElementById(targetId);
       if (modal) {
         modal.classList.add('hidden');
-        // Stop audio/video playing on close
-        const media = modal.querySelectorAll('audio, video');
-        media.forEach(m => {
-          m.pause();
-          m.src = '';
-        });
+        if (targetId === 'previewModal') {
+          state.previewToken++;
+          clearPreview();
+        }
       }
       state.activeModal = modalStack[modalStack.length - 1] || null;
     }
@@ -2389,6 +2706,10 @@
 
   function setDraftMedia(file, forcedType = null) {
     if (!file) return;
+    if (file.size > 7 * 1024 * 1024) {
+      showToast(`${file.name || 'This file'} is too large for the clipboard (7 MB at most). Use Upload instead.`, 'warning', 6000);
+      return;
+    }
     const isImage = file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(file.name);
     const type = forcedType || (isImage ? 'IMAGE' : 'FILE');
     const reader = new FileReader();
@@ -2507,7 +2828,7 @@
     try {
       const res = await api.sendClipboard(clip);
       if (res && res.success) {
-        showToast(`✓ Pushed to phone clipboard!`, 'success');
+        showToast(clip.type === 'FILE' ? 'Sent to the phone. Save it there from Clipboard.' : 'Copied to the phone', 'success');
         clearClipComposer();
         await fetchAndRenderClipboard();
       } else {
@@ -2545,64 +2866,41 @@
       await fetchAndRenderClipboard(true);
     }
 
-    const latest = state.clipboardHistory.find(it => it.source === 'device') || state.clipboardHistory[0];
+    const texts = state.clipboardHistory.filter(it => it.type === 'TEXT' || it.type === 'URL');
+    const latest = texts.find(it => it.source === 'device') || texts[0];
     if (!latest) {
-      showToast('No phone clipboard items found yet', 'warning');
+      showToast('No text from the phone yet', 'warning');
       return;
     }
-
-    try {
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        await navigator.clipboard.writeText(latest.content);
-      } else {
-        fallbackCopyText(latest.content);
-      }
-      showToast('✓ Copied to PC Clipboard', 'success');
-    } catch (e) {
-      fallbackCopyText(latest.content);
-      showToast('✓ Copied to PC Clipboard', 'success');
-    }
+    await copyWithToast(latest.content, 'Copied to this computer');
   }
 
-  function fallbackCopyText(text) {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.left = '-9999px';
-    ta.setAttribute('readonly', '');
-    document.body.appendChild(ta);
-    ta.select();
-    try {
-      document.execCommand('copy');
-    } catch (_) {}
-    document.body.removeChild(ta);
-  }
+
 
   async function fetchAndRenderClipboard(silent = false) {
+    let data;
     try {
-      const items = await api.getClipboard();
-      if (!Array.isArray(items)) return;
-
-      const previousFirstId = state.lastClipId;
-      state.clipboardHistory = items;
-
-      if (items.length > 0) {
-        const latest = items[0];
-        if (previousFirstId && latest.id !== previousFirstId && latest.source === 'device' && !silent) {
-          const previewSnippet = latest.type === 'TEXT' ? latest.content.slice(0, 40) : (latest.fileName || latest.type);
-          showToast(`Phone shared new ${latest.type.toLowerCase()}: "${previewSnippet}"`, 'info', 3000);
-        }
-        state.lastClipId = latest.id;
-      }
-
-      updateClipboardBadges(items.length);
-
-      const clipModal = document.getElementById('clipboardModal');
-      if (clipModal && !clipModal.classList.contains('hidden')) {
-        renderClipboardHistory();
-      }
+      data = await api.getClipboard();
     } catch (e) {
-      console.warn('Failed to fetch clipboard history', e);
+      if (!silent) showToast(`Could not load the clipboard: ${e.message}`, 'error');
+      return;
+    }
+    const changed = !data.etag || data.etag !== state.clipEtag;
+    state.clipEtag = data.etag;
+    state.clipboardHistory = data.items;
+
+    if (state.seenClips) {
+      const fresh = data.items.filter(it => it.source === 'device' && !state.seenClips.has(it.id));
+      if (fresh.length > 3) showToast(`${fresh.length} new items from the phone. Open Clipboard to see them.`, 'info', 6000);
+      else fresh.reverse().forEach(showClipCard);
+    }
+    state.seenClips = state.seenClips || new Set();
+    data.items.forEach(it => state.seenClips.add(it.id));
+
+    // Redrawing every few seconds would undo text selections and scrolling in the list.
+    if (changed || !silent) {
+      updateClipboardBadges(data.items.length);
+      if (state.activeModal === 'clipboardModal') renderClipboardHistory();
     }
   }
 
@@ -2618,6 +2916,266 @@
     if (dom.clipHistoryCountPill) {
       dom.clipHistoryCountPill.textContent = `${count} ${count === 1 ? 'item' : 'items'}`;
     }
+  }
+
+  /**
+   * Whether this browser can copy a picture by script. Over plain http the usual way is missing, but
+   * Chrome and Edge copy the picture of a page that shows nothing else. Elsewhere people have to
+   * right-click it.
+   */
+  const canCopyImages = (window.isSecureContext && !!window.ClipboardItem) || /Chrome\//.test(navigator.userAgent);
+  const COPYABLE_IMAGES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif', 'image/bmp'];
+
+  function canCopyClip(type) {
+    return type === 'TEXT' || type === 'URL' || (type === 'IMAGE' && canCopyImages);
+  }
+
+  /** Shows the picture that is being copied. A click only counts for frames that exist at that moment. */
+  let copyFrame = null;
+
+  function initImageCopy() {
+    if (!canCopyImages || window.isSecureContext) return;
+    copyFrame = document.createElement('iframe');
+    copyFrame.className = 'copy-frame';
+    copyFrame.tabIndex = -1;
+    copyFrame.setAttribute('aria-hidden', 'true');
+    document.body.appendChild(copyFrame);
+  }
+
+  async function copyImage(url) {
+    const blob = await (await fetch(url)).blob();
+    // Anything else, such as SVG, could run scripts in the frame below.
+    if (!COPYABLE_IMAGES.includes(blob.type)) throw new Error('This kind of picture cannot be copied');
+    const blobUrl = URL.createObjectURL(blob);
+    try {
+      if (window.isSecureContext && window.ClipboardItem) {
+        const img = new Image();
+        img.src = blobUrl;
+        await img.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth;
+        canvas.height = img.naturalHeight;
+        canvas.getContext('2d').drawImage(img, 0, 0);
+        const png = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+        return;
+      }
+      const loaded = new Promise(resolve => { copyFrame.onload = resolve; });
+      copyFrame.src = blobUrl;
+      await loaded;
+      const focused = document.activeElement;
+      copyFrame.contentWindow.focus(); // Chrome only copies from the focused frame
+      const ok = copyFrame.contentDocument.execCommand('copy');
+      if (focused && focused.focus) focused.focus();
+      copyFrame.onload = null;
+      copyFrame.src = 'about:blank';
+      if (!ok) throw new Error('The browser refused');
+    } finally {
+      URL.revokeObjectURL(blobUrl);
+    }
+  }
+
+  async function copyImageWithToast(url) {
+    try {
+      await copyImage(url);
+      showToast('Image copied', 'success', 2000);
+      return true;
+    } catch (_) {
+      showToast('Could not copy it. Right-click the picture and choose "Copy image".', 'error');
+      return false;
+    }
+  }
+
+  // =========================================================================
+  // Cards for things that arrive from the phone
+  // =========================================================================
+
+  /** Actions: { label, run } or { label, href } for a link that opens in a new tab. */
+  function showPhoneCard({ title, name, image = '', actions, duration }) {
+    const old = dom.toastContainer.querySelectorAll('.phone-card');
+    if (old.length >= 3) old[0].remove();
+
+    const card = document.createElement('div');
+    card.className = 'toast phone-card';
+    card.innerHTML = `
+      ${image ? `<img class="phone-card-image" src="${escapeHtml(image)}" alt="${escapeHtml(name)}">` : ''}
+      <div class="phone-card-body">
+        <div class="phone-card-title">${escapeHtml(title)}</div>
+        <div class="phone-card-name">${escapeHtml(name)}</div>
+        <div class="phone-card-actions"></div>
+      </div>
+      <button class="toast-close" aria-label="Close">&times;</button>
+    `;
+    const bar = card.querySelector('.phone-card-actions');
+    actions.forEach(({ label, run, href }) => {
+      const button = document.createElement(href ? 'a' : 'button');
+      button.className = 'btn btn-sm btn-secondary';
+      button.textContent = label;
+      if (href) Object.assign(button, { href, target: '_blank', rel: 'noopener noreferrer' });
+      else button.addEventListener('click', run);
+      bar.appendChild(button);
+    });
+    if (image && !canCopyImages) {
+      const hint = document.createElement('span');
+      hint.className = 'phone-card-hint';
+      hint.textContent = 'To copy: right-click the picture → Copy image';
+      bar.appendChild(hint);
+    }
+
+    let timer = null;
+    const startTimer = () => { timer = setTimeout(() => card.remove(), duration); };
+    card.addEventListener('mouseenter', () => clearTimeout(timer));
+    card.addEventListener('mouseleave', startTimer);
+    card.querySelector('.toast-close').addEventListener('click', () => card.remove());
+    dom.toastContainer.appendChild(card);
+    startTimer();
+  }
+
+  /** Copy, Save and Open for a file on the phone. `file` has a name, a size and an address. */
+  function fileActions(file, isImage) {
+    const category = getCategory(file);
+    const actions = [];
+    if (isImage && canCopyImages) actions.push({ label: 'Copy image', run: () => copyImageWithToast(file.url) });
+    actions.push({ label: 'Save', run: () => saveShared(file) });
+    if (!file.isFolder && !['other', 'apk', 'archive'].includes(category)) {
+      actions.push({ label: 'Open', run: () => openPreviewModal(file, { stack: true }) });
+    }
+    return actions;
+  }
+
+  function saveShared(file) {
+    startDownload(file.url.startsWith('/') ? `${file.url}&download=1` : file.url, file.isFolder ? `${file.name}.zip` : file.name);
+  }
+
+  function clipAsFile(item) {
+    const name = item.fileName || (item.type === 'IMAGE' ? 'image.png' : 'file.bin');
+    return {
+      name, path: name, extension: getExtension(name) || (item.type === 'IMAGE' ? 'png' : ''),
+      size: item.sizeBytes, mime: '', url: item.fileUrl || item.content, isFolder: !!item.isFolder
+    };
+  }
+
+  function showClipCard(item) {
+    if (item.type === 'IMAGE' || item.type === 'FILE') {
+      const file = clipAsFile(item);
+      const isImage = item.type === 'IMAGE';
+      showPhoneCard({
+        title: isImage ? 'Picture from phone' : 'File from phone',
+        name: `${file.name} (${formatBytes(file.size)})`,
+        image: isImage ? file.url : '',
+        actions: fileActions(file, isImage),
+        duration: 20000
+      });
+      return;
+    }
+    const actions = [{ label: 'Copy', run: () => copyWithToast(item.content, 'Copied to this computer') }];
+    if (item.type === 'URL' && isUrl(item.content)) actions.push({ label: 'Open', href: item.content });
+    showPhoneCard({
+      title: item.type === 'URL' ? 'Link from phone' : 'Text from phone',
+      name: item.content.slice(0, 200), actions, duration: 10000
+    });
+  }
+
+  function showScreenshotCard({ id, name, size }) {
+    if (live.shots.has(id)) return; // Reported by both the stream and the fallback
+    live.shots.add(id);
+    const file = { name, path: name, extension: getExtension(name), size, mime: '', url: `/api/shared?id=${encodeURIComponent(id)}` };
+    showPhoneCard({ title: 'New screenshot', name, image: file.url, actions: fileActions(file, true), duration: 30000 });
+  }
+
+  // =========================================================================
+  // Live updates: the phone reports news at once, asking for it is the fallback
+  // =========================================================================
+
+  const live = { source: null, connected: false, lastId: '', lastNews: 0, lastSync: 0, checks: 0, clipTimer: null, shots: new Set() };
+
+  const news = {
+    clipboard() {
+      clearTimeout(live.clipTimer); // Several clips may arrive together
+      live.clipTimer = setTimeout(() => fetchAndRenderClipboard(true), 60);
+    },
+    activity() {
+      if (state.activeModal === 'activityModal') fetchAndRenderActivity();
+    },
+    screenshot: showScreenshotCard,
+    info: () => api.getInfo()
+  };
+
+  function canSync() {
+    return !document.hidden && (!state.pinRequired || state.isAuthenticated);
+  }
+
+  function connectLive() {
+    if (live.source || !canSync()) return;
+    const source = new EventSource(`/api/events?since=${live.lastId}`);
+    live.source = source;
+    source.onopen = () => {
+      live.connected = true;
+      live.lastNews = Date.now();
+      live.checks = 0;
+      setLinkState(true);
+      syncClipboard(); // For whatever changed while there was no connection
+    };
+    source.onerror = () => {
+      live.connected = false;
+      // The browser connects again by itself, except after a refusal.
+      if (source.readyState === EventSource.CLOSED) disconnectLive();
+    };
+    for (const type of ['hello', 'ping', ...Object.keys(news)]) {
+      source.addEventListener(type, (e) => {
+        live.lastNews = Date.now();
+        if (e.lastEventId) live.lastId = e.lastEventId;
+        if (news[type]) news[type](JSON.parse(e.data));
+      });
+    }
+  }
+
+  function disconnectLive() {
+    if (live.source) live.source.close();
+    live.source = null;
+    live.connected = false;
+  }
+
+  async function pollNews() {
+    try {
+      const res = await fetch(`/api/events?poll=1&since=${live.lastId}`);
+      setLinkState(true);
+      if (res.status === 401) return syncClipboard(); // Asks for the PIN
+      if (!res.ok) return;
+      const { last, events } = await res.json();
+      live.lastId = last;
+      events.filter(e => e.type === 'screenshot' || e.type === 'info').forEach(e => news[e.type](e.data));
+      news.activity();
+    } catch (_) {
+      setLinkState(false);
+      return;
+    }
+    syncClipboard();
+  }
+
+  function syncClipboard() {
+    live.lastSync = Date.now();
+    return fetchAndRenderClipboard(true);
+  }
+
+  /** Runs every few seconds. With a working stream it has almost nothing to do. */
+  function syncNow() {
+    if (!canSync()) {
+      // A browser allows 6 connections to the phone for all tabs together, so hidden ones give theirs up.
+      disconnectLive();
+      live.checks = 0;
+      return;
+    }
+    if (live.connected && Date.now() - live.lastNews > 40000) disconnectLive(); // Died without a word
+    connectLive();
+    if (!live.connected && live.checks++ > 0) pollNews();
+    else if (Date.now() - live.lastSync > 60000) syncClipboard();
+  }
+
+  function setLinkState(isOnline) {
+    dom.serverStatusDot.classList.toggle('online', isOnline);
+    dom.serverStatusDot.classList.toggle('offline', !isOnline);
+    dom.serverIpBadge.textContent = isOnline ? 'LAN Connected' : 'Not connected';
   }
 
   function renderClipboardHistory() {
@@ -2673,7 +3231,7 @@
 
       // Content rendering based on type
       let contentHtml = '';
-      if (type === 'URL') {
+      if (type === 'URL' && isUrl(item.content)) {
         const urlSafe = escapeHtml(item.content);
         contentHtml = `
           <a href="${urlSafe}" target="_blank" rel="noopener noreferrer" class="clip-content-url" title="Open URL in new tab">
@@ -2682,7 +3240,8 @@
           </a>
         `;
       } else if (type === 'IMAGE') {
-        const src = item.content.startsWith('data:') ? item.content : item.content;
+        const src = item.fileUrl ? escapeHtml(`${item.fileUrl}&thumb=1`)
+          : item.content.startsWith('data:image/') ? escapeHtml(item.content) : '';
         const name = escapeHtml(item.fileName || 'image.png');
         contentHtml = `
           <div class="clip-content-image">
@@ -2704,7 +3263,7 @@
         `;
       } else {
         // Text
-        const textSafe = escapeHtml(item.content);
+        const textSafe = escapeHtml(item.content.length > 3000 ? item.content.slice(0, 3000) + '…' : item.content);
         contentHtml = `<div class="clip-content-text">${textSafe}</div>`;
       }
 
@@ -2729,7 +3288,7 @@
 
           <div class="clip-item-bottom">
             <div class="clip-item-bottom-left">
-              ${item.fileName ? escapeHtml(item.fileName) : (type === 'TEXT' ? `${item.content.length} chars` : '')}
+              ${type === 'TEXT' ? `${item.content.length} chars` : ''}
             </div>
             <div class="clip-item-bottom-right">
               ${type === 'IMAGE' || type === 'FILE' ? `
@@ -2738,7 +3297,7 @@
                   <span>Download</span>
                 </button>
               ` : ''}
-              <button type="button" class="btn btn-sm btn-secondary btn-clip-copy" data-id="${item.id}" title="Copy to clipboard">
+              <button type="button" class="btn btn-sm btn-secondary btn-clip-copy ${canCopyClip(type) ? '' : 'hidden'}" data-id="${item.id}" title="Copy to clipboard">
                 <svg class="svg-icon" viewBox="0 0 24 24"><path d="M8 7v8a2 2 0 002 2h6M8 7V5a2 2 0 012-2h4.586a1 1 0 01.707.293l4.414 4.414a1 1 0 01.293.707V15a2 2 0 01-2 2h-2M8 7H6a2 2 0 00-2 2v10a2 2 0 002 2h8a2 2 0 002-2v-2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
                 <span>Copy</span>
               </button>
@@ -2758,20 +3317,15 @@
         const item = state.clipboardHistory.find(it => it.id === id);
         if (!item) return;
 
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(item.content);
-          } else {
-            fallbackCopyText(item.content);
-          }
-        } catch (_) {
-          fallbackCopyText(item.content);
+        if (item.type === 'IMAGE') {
+          if (!await copyImageWithToast(item.fileUrl || item.content)) return;
+        } else if (!await copyWithToast(item.content, 'Copied to this computer')) {
+          return;
         }
 
         const origHtml = btn.innerHTML;
         btn.classList.add('btn-copied');
-        btn.innerHTML = `<span>✓ Copied</span>`;
-        showToast('✓ Copied to PC Clipboard', 'success', 2000);
+        btn.innerHTML = '<span>✓ Copied</span>';
 
         setTimeout(() => {
           btn.classList.remove('btn-copied');
@@ -2784,10 +3338,11 @@
       btn.addEventListener('click', async () => {
         const id = btn.getAttribute('data-id');
         if (!id) return;
-        const res = await api.deleteClipboard(id);
-        if (res && res.success) {
-          showToast('Clip deleted', 'info');
+        try {
+          await api.deleteClipboard(id);
           await fetchAndRenderClipboard();
+        } catch (e) {
+          showToast(`Could not delete: ${e.message}`, 'error');
         }
       });
     });
@@ -2798,12 +3353,7 @@
         const item = state.clipboardHistory.find(it => it.id === id);
         if (!item) return;
 
-        const a = document.createElement('a');
-        a.href = item.content;
-        a.download = item.fileName || `clip_${item.id}.${item.type === 'IMAGE' ? 'png' : 'bin'}`;
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
+        saveShared(clipAsFile(item));
       });
     });
 
@@ -2813,10 +3363,7 @@
         const item = state.clipboardHistory.find(it => it.id === id);
         if (!item) return;
 
-        const w = window.open('');
-        if (w) {
-          w.document.write(`<title>${escapeHtml(item.fileName || 'Image')}</title><img src="${item.content}" style="max-width:100%;height:auto;margin:auto;display:block;">`);
-        }
+        openPreviewModal(clipAsFile(item), { stack: true });
       });
     });
   }
@@ -2849,7 +3396,6 @@
       if (dt.files && dt.files.length > 0) {
         const file = dt.files[0];
         setDraftMedia(file);
-        showToast(`Loaded ${file.name} into clipboard composer`, 'info');
       } else {
         const text = dt.getData('text');
         if (text) {
@@ -2877,7 +3423,6 @@
           if (file) {
             openModal('clipboardModal');
             setDraftMedia(file, 'IMAGE');
-            showToast('Image pasted into clipboard composer', 'info');
             return;
           }
         } else if (item.kind === 'file') {
@@ -2886,7 +3431,6 @@
           if (file) {
             openModal('clipboardModal');
             setDraftMedia(file, 'FILE');
-            showToast(`File "${file.name}" pasted into clipboard composer`, 'info');
             return;
           }
         }
@@ -2907,7 +3451,6 @@
         openModal('clipboardModal');
         dom.clipTextInput.value = text;
         updateDraftSizeCounter();
-        showToast('Text pasted into clipboard composer', 'info');
       }
     });
   }
@@ -3018,9 +3561,9 @@
     // Sidebar Bookmarks Navigation
     dom.sidebar.querySelectorAll('.nav-item').forEach(el => {
       el.addEventListener('click', (e) => {
-        e.preventDefault();
         const path = el.getAttribute('data-path');
         if (path) {
+          e.preventDefault();
           loadDirectory(path);
           closeSidebar();
         }
@@ -3053,8 +3596,16 @@
     });
 
     // View Switch buttons
-    dom.viewListBtn.addEventListener('click', () => setViewMode('table'));
-    dom.viewGridBtn.addEventListener('click', () => setViewMode('grid'));
+    dom.viewListBtn.addEventListener('click', () => { setViewMode('table'); renderFileViews(); });
+    dom.viewGridBtn.addEventListener('click', () => { setViewMode('grid'); renderFileViews(); });
+
+    dom.showHiddenToggle.checked = state.showHidden;
+    dom.showHiddenToggle.addEventListener('change', () => {
+      state.showHidden = dom.showHiddenToggle.checked;
+      localStorage.setItem('hrm_show_hidden', state.showHidden ? '1' : '0');
+      clearSelection();
+      applyFilterAndSort();
+    });
 
     // Navigation Buttons
     dom.goUpBtn.addEventListener('click', () => {
@@ -3067,9 +3618,7 @@
     });
 
     dom.copyPathBtn.addEventListener('click', () => {
-      navigator.clipboard.writeText(state.currentPath).then(() => {
-        showToast('Path copied to clipboard', 'info');
-      });
+      copyWithToast(state.currentPath, 'Path copied');
     });
 
     // Sort Dropdown
@@ -3152,10 +3701,20 @@
 
     dom.btnBatchDownload.addEventListener('click', () => {
       if (state.selectedFiles.size > 0) {
-        const paths = Array.from(state.selectedFiles);
-        triggerDownloadZip(state.currentPath, paths);
+        const items = selectedItems();
+        // A single file does not need to be packed into a ZIP first.
+        if (items.length === 1 && !items[0].isDirectory) triggerDownload(items[0]);
+        else triggerDownloadZip(state.currentPath, items.map(f => f.path));
       }
     });
+
+    const selectedItems = () => state.files.filter(f => state.selectedFiles.has(f.path));
+    dom.btnBatchCompress.addEventListener('click', () => promptCompress(selectedItems()));
+    dom.btnBatchRename.addEventListener('click', () => promptRename(selectedItems()[0]));
+    dom.btnArchiveExtract.addEventListener('click', () => extractFromArchive(state.archive.folder ? [state.archive.folder] : null));
+    dom.btnArchiveDownload.addEventListener('click', () => triggerDownload(state.archive.file));
+    dom.btnPreviewPrev.addEventListener('click', () => stepPreview(-1));
+    dom.btnPreviewNext.addEventListener('click', () => stepPreview(1));
 
     dom.btnBatchDelete.addEventListener('click', () => {
       if (state.selectedFiles.size > 0) {
@@ -3166,9 +3725,8 @@
 
     // Upload Modal Cancel
     dom.btnCancelUpload.addEventListener('click', () => {
-      if (state.uploadController) {
-        state.uploadController.abort();
-      }
+      if (state.uploadController) state.uploadController.abort();
+      else closeModal('uploadModal');
     });
 
     // PIN Authentication
@@ -3183,14 +3741,35 @@
 
     dom.pinSubmitBtn.addEventListener('click', async () => {
       const pin = dom.pinInput.value.trim();
-      if (!pin) return;
-      const success = await api.auth(pin);
-      if (!success) {
-        dom.pinErrorMsg.classList.remove('hidden');
-        dom.pinInput.classList.add('shake');
-        setTimeout(() => dom.pinInput.classList.remove('shake'), 400);
+      if (!pin || dom.pinSubmitBtn.disabled) return;
+      dom.pinSubmitBtn.disabled = true;
+      const problem = await api.auth(pin);
+      dom.pinInput.value = '';
+      dom.pinSubmitBtn.disabled = false;
+      if (!problem) {
+        dom.pinErrorMsg.classList.add('hidden');
+        return;
       }
+      dom.pinErrorMsg.textContent = problem.error;
+      dom.pinErrorMsg.classList.remove('hidden');
+      dom.pinInput.classList.add('shake');
+      setTimeout(() => dom.pinInput.classList.remove('shake'), 400);
+      if (problem.retryAfter) countDownPinWait(problem.retryAfter);
     });
+
+    const countDownPinWait = (seconds) => {
+      const end = Date.now() + seconds * 1000;
+      const tick = () => {
+        const left = Math.ceil((end - Date.now()) / 1000);
+        dom.pinSubmitBtn.disabled = left > 0;
+        dom.pinErrorMsg.classList.remove('hidden');
+        dom.pinErrorMsg.textContent = left > 0
+          ? `Too many wrong PINs. Try again in ${left < 60 ? `${left} s` : `${Math.ceil(left / 60)} min`}.`
+          : 'You can try again now.';
+        if (left > 0) setTimeout(tick, 500);
+      };
+      tick();
+    };
 
     // PIN Keypad clicks
     document.querySelectorAll('.btn-key').forEach(btn => {
@@ -3216,11 +3795,7 @@
     document.querySelectorAll('.modal-overlay').forEach(modal => {
       modal.addEventListener('click', (e) => {
         if (e.target === modal) {
-          // Do not close PIN modal if PIN is required
-          if (modal.id === 'pinModal' && state.pinRequired && !state.isAuthenticated) {
-            return;
-          }
-          closeModal(modal.id);
+          if (canClose(modal.id)) closeModal(modal.id);
         }
       });
     });
@@ -3303,9 +3878,13 @@
           return;
         }
         if (confirm('Are you sure you want to clear all shared clipboard history?')) {
-          await api.deleteClipboard(null, true);
-          await fetchAndRenderClipboard();
-          showToast('Clipboard history cleared', 'info');
+          try {
+            await api.deleteClipboard(null, true);
+            await fetchAndRenderClipboard();
+            showToast('Clipboard history cleared', 'info');
+          } catch (e) {
+            showToast(`Could not clear: ${e.message}`, 'error');
+          }
         }
       });
     }
@@ -3357,12 +3936,10 @@
 
     if (dom.btnActivityClear) {
       dom.btnActivityClear.addEventListener('click', () => {
-        if (confirm('Are you sure you want to clear local activity records?')) {
-          localStorage.removeItem('hrm_activity_cache');
-          state.activityLogs = [];
-          fetchAndRenderActivity();
-          showToast('Activity records cleared', 'info');
-        }
+        if (!confirm('Clear the activity history on the phone?')) return;
+        api.clearActivity()
+          .then(fetchAndRenderActivity)
+          .catch(e => showToast(`Could not clear: ${e.message}`, 'error'));
       });
     }
 
@@ -3381,10 +3958,7 @@
       // Escape closes modals or clears selection
       if (e.key === 'Escape') {
         if (state.activeModal) {
-          if (state.activeModal === 'pinModal' && state.pinRequired && !state.isAuthenticated) {
-            return;
-          }
-          closeModal();
+          if (canClose(state.activeModal)) closeModal();
         } else if (state.selectedFiles.size > 0) {
           clearSelection();
         }
@@ -3398,6 +3972,16 @@
           dom.pinSubmitBtn.click();
         }
         return;
+      }
+
+      if (state.activeModal) {
+        // Arrow keys belong to a focused player, where they skip in the video.
+        const inPlayer = ['VIDEO', 'AUDIO'].includes(document.activeElement.tagName);
+        if (state.activeModal === 'previewModal' && !inPlayer) {
+          if (e.key === 'ArrowLeft') stepPreview(-1);
+          if (e.key === 'ArrowRight') stepPreview(1);
+        }
+        return; // The shortcuts below act on the file list behind the dialog
       }
 
       // Ctrl+A / Cmd+A Select All
@@ -3464,6 +4048,8 @@
     // 2. Bind DOM Events & Clipboard Handlers
     bindEvents();
     initDragAndDrop();
+    initDragOut();
+    initImageCopy();
     initClipboardDragAndDrop();
     initGlobalPasteListener();
 
@@ -3481,14 +4067,45 @@
       dom.navInternalStorage.setAttribute('data-path', state.rootPath);
     }
 
-    // 4. Initial Directory Load
-    await loadDirectory(state.currentPath);
+    // The shortcuts point into the phone's main storage, which may not be what is shared.
+    if (!/^\/storage\/emulated\/\d+$/.test(state.rootPath)) {
+      document.getElementById('bookmarksGroup').classList.add('hidden');
+    } else {
+      dom.sidebar.querySelectorAll('#bookmarksGroup [data-path]').forEach(el => {
+        el.setAttribute('data-path', el.getAttribute('data-path').replace('/storage/emulated/0', state.rootPath));
+      });
+    }
 
-    // 5. Initial Clipboard Sync & Auto-polling (Every 2.5 seconds for real-time sync)
-    fetchAndRenderClipboard(true);
-    state.clipboardPollTimer = setInterval(() => {
-      fetchAndRenderClipboard(true);
-    }, 2500);
+    // 4. Initial Directory Load: the folder in the address, or the top of the share
+    if (state.pinRequired && !state.isAuthenticated) {
+      openModal('pinModal');
+      dom.pinInput.focus();
+    } else {
+      await loadDirectory(folderFromAddress() || state.currentPath, { fromHistory: true });
+    }
+    window.addEventListener('popstate', () => {
+      if (isBusy()) return;
+      while (modalStack.length > 0 && canClose(state.activeModal)) closeModal();
+      const folder = folderFromAddress() || state.rootPath;
+      if (folder !== state.currentPath) loadDirectory(folder, { fromHistory: true });
+    });
+    window.addEventListener('beforeunload', (e) => {
+      if (state.uploadController) e.preventDefault();
+    });
+
+    // 5. Keep the clipboard in sync while this tab is visible
+    if (!(navigator.clipboard && navigator.clipboard.readText)) dom.btnClipPasteSys.classList.add('hidden');
+    syncNow();
+    setInterval(syncNow, 5000);
+    document.addEventListener('visibilitychange', syncNow);
+  }
+
+  function folderFromAddress() {
+    try {
+      return decodeURIComponent(window.location.hash.slice(1));
+    } catch (_) {
+      return '';
+    }
   }
 
   // Run on DOM ready
@@ -3497,9 +4114,5 @@
   } else {
     init();
   }
-
-  // Expose global methods for inline handlers
-  window.triggerDownload = triggerDownload;
-  window.loadDirectory = loadDirectory;
 
 })();

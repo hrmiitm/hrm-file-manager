@@ -8,8 +8,15 @@ import android.os.Looper
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import com.hrm.filemanager.HrmApplication
+import com.hrm.filemanager.data.ClipMedia
+import com.hrm.filemanager.data.ZipTools
+import com.hrm.filemanager.data.freeName
 import com.hrm.filemanager.data.model.ClipboardItem
 import com.hrm.filemanager.data.model.ClipboardType
+import com.hrm.filemanager.mcp.AgentAccess
+import com.hrm.filemanager.mcp.McpEndpoint
+import com.hrm.filemanager.remote.RemoteApi
+import com.hrm.filemanager.remote.RemoteAvailability
 import fi.iki.elonen.NanoHTTPD
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -21,6 +28,10 @@ import java.io.FileOutputStream
 import java.io.InputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.net.InetAddress
+import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -33,52 +44,121 @@ import kotlin.concurrent.thread
 class HrmHttpServer(
     private val context: Context? = null,
     val config: ShareConfig,
+    agentAccess: AgentAccess? = null,
     private val onActivityEvent: ((String) -> Unit)? = null
 ) : NanoHTTPD("0.0.0.0", config.port) {
 
-    private val sessionTokens = mutableSetOf<String>()
+    private val sessionTokens: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    private val moveLock = Any()
+    private val jobs = FileJobs()
+    private val mcp = agentAccess?.takeIf { config.mode == ShareMode.WEB_MANAGER }?.let { McpEndpoint(it, this) }
+    private val pinGuard = config.pin?.takeIf { it.isNotEmpty() }?.let { PinGuard(it) }
+    private val uploadLog = UploadLog { description, details -> log("UPLOAD", description, details) }
     val rootCanonicalDir: File = File(config.rootPath).canonicalFile
-    private val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
 
+    @Volatile
     var totalDownloads = 0
         private set
+    @Volatile
     var totalUploads = 0
         private set
 
     companion object {
         /** Marks clips the server put on the device clipboard, so they are not captured a second time. */
         const val WEB_CLIP_LABEL = "HRM Web Clip"
+
+        /** A clip of about 7 MB: base64 makes it a third larger. */
+        private const val MAX_CLIP_REQUEST_BYTES = 10L * 1024 * 1024
+
+        /** How long a stalled client may pause. NanoHTTPD's 5 seconds cuts off uploads on weak Wi-Fi. */
+        const val SOCKET_TIMEOUT_MS = 60_000
+
+        /** A PIN and little else, so nobody can fill the phone's storage before signing in. */
+        private const val MAX_AUTH_REQUEST_BYTES = 4096L
+
+        /** The length of a random UUID, longer than any PIN the app accepts. */
+        private const val TOKEN_LENGTH = 36
+
+        private val UNPROCESSABLE = object : Response.IStatus {
+            override fun getRequestStatus() = 422
+            override fun getDescription() = "422 Unprocessable Content"
+        }
+
+        private val INSUFFICIENT_STORAGE = object : Response.IStatus {
+            override fun getRequestStatus() = 507
+            override fun getDescription() = "507 Insufficient Storage"
+        }
+
+        private val IPV4 = Regex("""\d{1,3}(\.\d{1,3}){3}""")
+
+        /** Name endings used on home networks, which nobody can register as a public domain. */
+        private val LOCAL_SUFFIXES = listOf(".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa", ".localhost")
     }
 
     override fun serve(session: IHTTPSession): Response {
+        val response = route(session)
+        // The body may still be unread. It must not run as the next request: it can be any file.
+        if (hasBody(session) && response.status.requestStatus >= 400) response.closing()
+        if (session.method == Method.HEAD) {
+            // NanoHTTPD would send the whole body after the headers, and the browser would take it
+            // for the start of the next reply.
+            response.data?.close()
+            response.data = ByteArrayInputStream(ByteArray(0))
+        }
+        return response
+    }
+
+    /** Compressing would break ranges, and hold events back until a whole block of them is full. */
+    override fun useGzipWhenAccepted(r: Response): Boolean =
+        r.getHeader("Accept-Ranges") == null && r.mimeType != "text/event-stream" && super.useGzipWhenAccepted(r)
+
+    /**
+     * NanoHTTPD asks DNS for the name of every client, which can hold up each new connection for
+     * seconds on a home network. An address that already carries a name avoids that.
+     */
+    override fun createClientHandler(finalAccept: Socket, inputStream: InputStream): ClientHandler =
+        object : ClientHandler(inputStream, finalAccept) {
+            override fun run() {
+                try {
+                    finalAccept.tcpNoDelay = true
+                    val ip = finalAccept.inetAddress
+                    val client = InetAddress.getByAddress(ip.hostAddress, ip.address)
+                    val session = HTTPSession(DefaultTempFileManager(), inputStream, finalAccept.getOutputStream(), client)
+                    while (!finalAccept.isClosed) session.execute()
+                } catch (_: SocketException) {
+                    // The normal end of a connection.
+                } catch (_: SocketTimeoutException) {
+                    // An idle connection.
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                } finally {
+                    close()
+                    asyncRunner.closed(this)
+                }
+            }
+        }
+
+    private fun route(session: IHTTPSession): Response {
         val uri = session.uri
         val method = session.method
         assumeUtf8Body(session)
 
-        // Handle CORS preflight
-        if (method == Method.OPTIONS) {
-            val response = newFixedLengthResponse(Response.Status.OK, "text/plain", "")
-            addCorsHeaders(response)
-            return response
-        }
-
-        // Check authentication if PIN is set
-        if (!config.pin.isNullOrEmpty() && uri != "/api/info" && uri != "/api/auth" && uri != "/auth" && !isTokenValid(session)) {
-            if (uri.startsWith("/api/")) {
-                val json = JSONObject().apply {
-                    put("error", "Unauthorized")
-                    put("pinRequired", true)
-                }
-                val res = newFixedLengthResponse(Response.Status.UNAUTHORIZED, "application/json", json.toString())
-                addCorsHeaders(res)
-                return res
-            } else if (config.mode == ShareMode.QUICK_SHARE) {
-                return servePinPage()
+        if (!isFromOwnPage(session)) {
+            // Close the connection: the refused body is still unread and would otherwise be
+            // parsed as the next request.
+            return forbiddenResponse("Requests from other websites are not allowed").apply {
+                addHeader("Connection", "close")
             }
         }
 
+        // AI agents sign in with their own token: the PIN does not open /mcp, and a token opens nothing else.
+        if (mcp?.handles(uri) == true) return mcp.serve(session)
+
+        // Check authentication if PIN is set
+        if (!isPublic(session)) refuseWithoutPin(session)?.let { return it }
+
         try {
-            val response = when {
+            return when {
                 // PIN auth endpoint
                 (uri == "/api/auth" || uri == "/auth") && method == Method.POST -> handleAuth(session)
 
@@ -88,15 +168,18 @@ class HrmHttpServer(
                 // Quick Share Mode
                 else -> handleQuickShare(session)
             }
-            addCorsHeaders(response)
-            return response
         } catch (e: Exception) {
             e.printStackTrace()
             val errJson = JSONObject().put("error", e.message ?: "Internal Server Error")
-            val res = newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "application/json", errJson.toString())
-            addCorsHeaders(res)
-            return res
+            return newFixedLengthResponse(Response.Status.INTERNAL_ERROR, "application/json", errJson.toString()).closing()
         }
+    }
+
+    /** The page itself holds nothing private: it loads first and then asks for the PIN. */
+    private fun isPublic(session: IHTTPSession): Boolean = when {
+        session.uri == "/api/auth" || session.uri == "/auth" -> session.method == Method.POST
+        config.mode == ShareMode.WEB_MANAGER -> session.uri == "/api/info" || !session.uri.startsWith("/api/")
+        else -> false
     }
 
     /** NanoHTTPD decodes bodies as US-ASCII unless a charset is declared, which garbles non-English text. */
@@ -106,107 +189,142 @@ class HrmHttpServer(
         (session.headers as? HashMap<String, String>)?.put("content-type", "$contentType; charset=UTF-8")
     }
 
-    private fun addCorsHeaders(response: Response) {
-        response.addHeader("Access-Control-Allow-Origin", "*")
-        response.addHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, PUT, OPTIONS")
-        response.addHeader("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization")
-        response.addHeader("Access-Control-Max-Age", "86400")
+    /**
+     * Refuses requests made by other websites open in a browser on the same network. They could
+     * otherwise read or change files whenever a share runs without a PIN.
+     *
+     * - `Origin` names the page that sent the request, so it must be this server.
+     * - `Host` must be a local address, or a public domain could be pointed at the device
+     *   (DNS rebinding) and count as "this server".
+     */
+    private fun isFromOwnPage(session: IHTTPSession): Boolean {
+        val host = session.headers["host"]
+        if (host != null && !isLocalHost(host)) return false
+        val origin = session.headers["origin"] ?: return true
+        return host != null && origin.substringAfter("://").equals(host, ignoreCase = true)
     }
 
-    private fun isTokenValid(session: IHTTPSession): Boolean {
-        // Check Authorization header
-        val authHeader = session.headers["authorization"] ?: session.headers["Authorization"]
-        if (authHeader != null && authHeader.startsWith("Bearer ")) {
-            val token = authHeader.substring(7).trim()
-            if (sessionTokens.contains(token) || token == config.pin) return true
+    private fun isLocalHost(hostHeader: String): Boolean {
+        if (hostHeader.startsWith("[")) return true // IPv6 literal
+        val name = hostHeader.substringBefore(":").lowercase()
+        return IPV4.matches(name) || !name.contains('.') || LOCAL_SUFFIXES.any { name.endsWith(it) }
+    }
+
+    private fun hasSession(session: IHTTPSession): Boolean {
+        if (pinGuard == null) return true
+        val bearer = bearerValue(session)
+        if (bearer != null && bearer in sessionTokens) return true
+        return session.headers["cookie"].orEmpty().split(";").any { it.trim().removePrefix("hrm_token=") in sessionTokens }
+    }
+
+    private fun bearerValue(session: IHTTPSession): String? =
+        session.headers["authorization"]?.takeIf { it.startsWith("Bearer ", ignoreCase = true) }?.substring(7)?.trim()
+
+    /** Returns null when the request may go on: it belongs to a signed-in session or carries the PIN. */
+    private fun refuseWithoutPin(session: IHTTPSession): Response? {
+        val guard = pinGuard ?: return null
+        if (hasSession(session)) return null
+        // A token of an earlier share is an expired session, not a guess.
+        val attempt = session.headers["x-pin"] ?: bearerValue(session)?.takeIf { it.length < TOKEN_LENGTH }
+        val wait = if (attempt == null) 0 else {
+            val result = guard.check(session.remoteIpAddress, attempt)
+            if (result.accepted) return null
+            result.waitSeconds
         }
-
-        // Check X-PIN header
-        val xPin = session.headers["x-pin"] ?: session.headers["X-PIN"]
-        if (xPin != null && xPin == config.pin) return true
-
-        // Check query param pin
-        val pinParam = session.parameters["pin"]?.firstOrNull()
-        if (pinParam != null && pinParam == config.pin) return true
-
-        // Check Cookie header
-        val cookies = session.headers["cookie"] ?: session.headers["Cookie"]
-        if (cookies != null) {
-            for (cookie in cookies.split(";")) {
-                val parts = cookie.trim().split("=")
-                if (parts.size == 2 && parts[0].trim() == "hrm_token") {
-                    if (sessionTokens.contains(parts[1].trim())) return true
-                }
-            }
+        val refusal = when {
+            config.mode == ShareMode.QUICK_SHARE && !session.uri.startsWith("/api/") -> servePinPage(waitSeconds = wait)
+            wait > 0 -> tooManyTries(wait)
+            else -> newFixedLengthResponse(
+                Response.Status.UNAUTHORIZED, "application/json",
+                JSONObject().put("error", "Unauthorized").put("pinRequired", true).toString()
+            )
         }
-        return false
+        return if (hasBody(session)) refusal.closing() else refusal
+    }
+
+    private fun hasBody(session: IHTTPSession) =
+        (session.headers["content-length"]?.toLongOrNull() ?: 0L) > 0L || session.headers.containsKey("transfer-encoding")
+
+    private fun tooManyTries(waitSeconds: Int): Response {
+        val message = "Too many wrong PINs. Try again in ${PinGuard.describeWait(waitSeconds)}."
+        val json = JSONObject().put("success", false).put("error", message).put("pinRequired", true).put("retryAfter", waitSeconds)
+        return newFixedLengthResponse(Response.Status.TOO_MANY_REQUESTS, "application/json", json.toString()).apply {
+            addHeader("Retry-After", waitSeconds.toString())
+        }
     }
 
     private fun handleAuth(session: IHTTPSession): Response {
+        if ((session.headers["content-length"]?.toLongOrNull() ?: 0L) > MAX_AUTH_REQUEST_BYTES) {
+            return jsonError(Response.Status.PAYLOAD_TOO_LARGE, "Request too large").closing()
+        }
         val body = mutableMapOf<String, String>()
         session.parseBody(body)
-        val postData = body["postData"] ?: ""
-        var pinProvided = ""
+        val sentPin = try { JSONObject(body["postData"] ?: "{}").optString("pin") } catch (_: org.json.JSONException) { "" }
+        val pin = sentPin.ifEmpty { session.parameters["pin"]?.firstOrNull().orEmpty() }
 
-        try {
-            if (postData.isNotEmpty()) {
-                val json = JSONObject(postData)
-                pinProvided = json.optString("pin", "")
+        val isForm = session.uri == "/auth"
+        val result = pinGuard?.check(session.remoteIpAddress, pin) ?: PinGuard.Result(true)
+        if (!result.accepted) {
+            return when {
+                isForm -> servePinPage("Wrong PIN. Please try again.", result.waitSeconds)
+                result.waitSeconds > 0 -> tooManyTries(result.waitSeconds)
+                else -> newFixedLengthResponse(
+                    Response.Status.FORBIDDEN, "application/json",
+                    JSONObject().put("success", false).put("error", "Wrong PIN. Please try again.").toString()
+                )
             }
-        } catch (_: Exception) {}
-
-        if (pinProvided.isEmpty()) {
-            val params = session.parameters
-            pinProvided = params["pin"]?.firstOrNull() ?: ""
         }
 
-        if (pinProvided == config.pin) {
-            val token = UUID.randomUUID().toString()
-            sessionTokens.add(token)
-            val json = JSONObject().apply {
-                put("success", true)
-                put("token", token)
-            }
-            // The Quick Share PIN page is a plain HTML form, so send the browser on to the listing.
-            val res = if (session.uri == "/auth") {
-                newFixedLengthResponse(Response.Status.REDIRECT_SEE_OTHER, "text/html", "").apply {
-                    addHeader("Location", "/")
-                }
-            } else {
-                newFixedLengthResponse(Response.Status.OK, "application/json", json.toString())
-            }
-            res.addHeader("Set-Cookie", "hrm_token=$token; Path=/; HttpOnly; SameSite=Lax")
-            return res
-        } else if (session.uri == "/auth") {
-            return servePinPage(error = "Wrong PIN. Please try again.")
+        val token = UUID.randomUUID().toString()
+        sessionTokens.add(token)
+        // The Quick Share PIN page is a plain HTML form, so send the browser on to the listing.
+        val res = if (isForm) {
+            newFixedLengthResponse(Response.Status.REDIRECT_SEE_OTHER, "text/html", "").apply { addHeader("Location", "/") }
         } else {
-            val json = JSONObject().apply {
-                put("success", false)
-                put("error", "Invalid PIN")
-            }
-            return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json", json.toString())
+            newFixedLengthResponse(
+                Response.Status.OK, "application/json", JSONObject().put("success", true).put("token", token).toString()
+            )
         }
+        res.addHeader("Set-Cookie", "hrm_token=$token; Path=/; HttpOnly; SameSite=Lax")
+        return res
     }
 
     private fun handleWebManager(session: IHTTPSession): Response {
         val uri = session.uri
-        val method = session.method
+        val method = if (session.method == Method.HEAD) Method.GET else session.method
 
         if (uri.startsWith("/api/")) {
             return when {
-                uri == "/api/info" && method == Method.GET -> handleApiInfo()
+                uri == "/api/info" && method == Method.GET -> handleApiInfo(session)
+                uri == "/api/events" && method == Method.GET -> handleApiEvents(session)
+                uri.startsWith("/api/remote/") && context != null -> RemoteApi(context).handle(session)
+                uri == "/api/shared" && method == Method.GET -> handleApiShared(session)
                 uri == "/api/ls" && method == Method.GET -> handleApiList(session)
                 uri == "/api/download" && method == Method.GET -> handleApiDownload(session)
                 uri == "/api/preview" && method == Method.GET -> handleApiPreview(session)
+                uri == "/api/thumb" && method == Method.GET -> handleApiThumb(session)
                 uri == "/api/zip" && method == Method.GET -> handleApiZip(session)
+                uri == "/api/archive" && method == Method.GET -> handleApiArchiveList(session)
+                uri == "/api/archive/file" && method == Method.GET -> handleApiArchiveFile(session)
+                uri == "/api/job" && method == Method.GET -> handleApiJob(session, cancel = false)
+                (uri == "/api/extract" || uri == "/api/compress" || uri == "/api/job") && config.accessMode == AccessMode.READ_ONLY ->
+                    forbiddenResponse("Server is in Read-Only mode").closing()
+                uri == "/api/extract" && method == Method.POST -> handleApiExtract(session)
+                uri == "/api/compress" && method == Method.POST -> handleApiCompress(session)
+                uri == "/api/job" && method == Method.DELETE -> handleApiJob(session, cancel = true)
                 uri == "/api/upload" && method == Method.POST -> handleApiUpload(session)
                 uri == "/api/mkdir" && method == Method.POST -> handleApiMkdir(session)
                 uri == "/api/rename" && method == Method.POST -> handleApiRename(session)
                 uri == "/api/delete" && (method == Method.DELETE || method == Method.POST) -> handleApiDelete(session)
-                uri == "/api/clipboard" && method == Method.GET -> handleApiClipboardGet()
+                uri == "/api/clipboard" && method == Method.GET -> handleApiClipboardGet(session)
                 uri == "/api/clipboard" && method == Method.POST -> handleApiClipboardPost(session)
                 uri == "/api/clipboard" && method == Method.DELETE -> handleApiClipboardDelete(session)
                 uri == "/api/activity" && method == Method.GET -> handleApiActivityGet()
+                uri == "/api/activity" && method == Method.DELETE -> {
+                    if (config.accessMode == AccessMode.READ_ONLY) return forbiddenResponse("Server is in Read-Only mode")
+                    runBlocking { HrmApplication.actionLogRepository.clearLogs() }
+                    newFixedLengthResponse(Response.Status.OK, "application/json", JSONObject().put("success", true).toString())
+                }
                 else -> newFixedLengthResponse(Response.Status.NOT_FOUND, "application/json", "{\"error\":\"Not Found\"}")
             }
         }
@@ -233,7 +351,7 @@ class HrmHttpServer(
         }
     }
 
-    private fun handleApiInfo(): Response {
+    private fun handleApiInfo(session: IHTTPSession): Response {
         val totalSpace = rootCanonicalDir.totalSpace
         val freeSpace = rootCanonicalDir.freeSpace
         val usedSpace = (totalSpace - freeSpace).coerceAtLeast(0L)
@@ -263,11 +381,44 @@ class HrmHttpServer(
             put("readOnly", isRo)
             put("canWrite", !isRo)
             put("storage", storageObj)
-            put("pinRequired", !config.pin.isNullOrEmpty())
+            put("pinRequired", pinGuard != null)
+            put("authenticated", hasSession(session))
+            put("remoteAvailable", RemoteAvailability.enabled)
             put("totalDownloads", totalDownloads)
             put("totalUploads", totalUploads)
         }
         return newFixedLengthResponse(Response.Status.OK, "application/json", json.toString())
+    }
+
+    private fun handleApiEvents(session: IHTTPSession): Response {
+        val since = (session.headers["last-event-id"] ?: session.parameters["since"]?.firstOrNull())?.toLongOrNull()
+        if (session.parameters["poll"]?.firstOrNull() == "1") {
+            return newFixedLengthResponse(Response.Status.OK, "application/json", EventHub.poll(since).toString())
+        }
+        val stream = EventHub.open(since, session.remoteIpAddress) ?: return jsonError(Response.Status.SERVICE_UNAVAILABLE, "Too many open pages")
+        return newChunkedResponse(Response.Status.OK, "text/event-stream", stream).apply {
+            addHeader("Cache-Control", "no-store")
+        }
+    }
+
+    /** A screenshot or a file sent from another app, by its random id. It may lie outside the shared folder. */
+    private fun handleApiShared(session: IHTTPSession): Response {
+        val id = session.parameters["id"]?.firstOrNull() ?: return notFound()
+        val file = OfferedFiles.find(id) ?: try {
+            runBlocking { HrmApplication.clipboardRepository.getHistory() }.find { it.id == id }?.path?.let { File(it) }
+        } catch (_: Exception) { null }
+        if (file == null || !file.exists()) return notFound()
+        if (file.isDirectory) return zipFolder(file)
+
+        if (session.parameters["thumb"]?.firstOrNull() == "1") {
+            context?.let { Thumbnails.get(it, file) }?.let { return serveThumb(it) }
+        }
+        val download = session.parameters["download"]?.firstOrNull() == "1"
+        if (download && session.method == Method.GET && session.headers["range"] == null) {
+            totalDownloads++
+            log("DOWNLOAD", "Downloaded ${file.name}", file.path)
+        }
+        return serveFile(session, file, inline = !download)
     }
 
     private fun handleApiList(session: IHTTPSession): Response {
@@ -319,60 +470,214 @@ class HrmHttpServer(
     }
 
     private fun handleApiDownload(session: IHTTPSession): Response {
-        val reqPath = session.parameters["path"]?.firstOrNull() ?: ""
-        val file = resolveSafeFile(reqPath) ?: return forbiddenResponse("Path forbidden")
-        if (!file.exists() || file.isDirectory) {
-            return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "File not found")
+        val file = resolveSafeFile(session.parameters["path"]?.firstOrNull()) ?: return forbiddenResponse("Path forbidden")
+        if (!file.isFile) return notFound()
+
+        // A resumed download asks for the rest of the file, so only count it once.
+        val range = session.headers["range"]
+        if (session.method == Method.GET && (range == null || range.startsWith("bytes=0-"))) {
+            totalDownloads++
+            onActivityEvent?.invoke("Downloaded: ${file.name}")
+            log("DOWNLOAD", "Downloaded ${file.name}", file.path)
         }
-
-        totalDownloads++
-        onActivityEvent?.invoke("Downloaded: ${file.name}")
-        try {
-            runBlocking {
-                HrmApplication.actionLogRepository.logAction("DOWNLOAD", "Downloaded ${file.name}", file.path)
-            }
-        } catch (_: Exception) {}
-
-        val mime = getMimeType(file.name)
-        val response = newChunkedResponse(Response.Status.OK, mime, FileInputStream(file))
-        response.addHeader("Content-Disposition", "attachment; filename=\"${file.name}\"")
-        response.addHeader("Content-Length", file.length().toString())
-        return response
+        return serveFile(session, file, inline = false)
     }
 
     private fun handleApiPreview(session: IHTTPSession): Response {
-        val reqPath = session.parameters["path"]?.firstOrNull() ?: ""
-        val file = resolveSafeFile(reqPath) ?: return forbiddenResponse("Path forbidden")
-        if (!file.exists() || file.isDirectory) {
-            return newFixedLengthResponse(Response.Status.NOT_FOUND, "text/plain", "File not found")
+        val file = resolveSafeFile(session.parameters["path"]?.firstOrNull()) ?: return forbiddenResponse("Path forbidden")
+        if (!file.isFile) return notFound()
+        return serveFile(session, file, inline = true)
+    }
+
+    private fun handleApiThumb(session: IHTTPSession): Response {
+        val file = resolveSafeFile(session.parameters["path"]?.firstOrNull()) ?: return forbiddenResponse("Path forbidden")
+        val thumb = context?.takeIf { file.isFile }?.let { Thumbnails.get(it, file) } ?: return notFound()
+        return serveThumb(thumb)
+    }
+
+    private fun serveThumb(thumb: File): Response =
+        newFixedLengthResponse(Response.Status.OK, "image/webp", FileInputStream(thumb), thumb.length()).apply {
+            addHeader("Cache-Control", "private, max-age=86400") // The URL changes when the file does.
         }
 
-        val mime = getMimeType(file.name)
-        val fileLength = file.length()
-        val rangeHeader = session.headers["range"] ?: session.headers["Range"]
-
-        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
-            // Support HTTP 206 Partial Content for video/audio seeking
-            val rangeValue = rangeHeader.substring(6).trim()
-            val parts = rangeValue.split("-")
-            val start = parts[0].toLongOrNull() ?: 0L
-            val end = if (parts.size > 1 && parts[1].isNotEmpty()) parts[1].toLongOrNull() ?: (fileLength - 1) else (fileLength - 1)
-            val rangeLen = end - start + 1
-
-            val fis = FileInputStream(file)
-            fis.skip(start)
-
-            val response = newFixedLengthResponse(Response.Status.PARTIAL_CONTENT, mime, fis, rangeLen)
-            response.addHeader("Content-Range", "bytes $start-$end/$fileLength")
-            response.addHeader("Content-Length", rangeLen.toString())
-            response.addHeader("Accept-Ranges", "bytes")
-            return response
+    /**
+     * Streams a file straight from disk. Honours `Range`, so players can start at once and jump
+     * around in multi-GB files, and interrupted downloads can resume.
+     */
+    internal fun serveFile(session: IHTTPSession, file: File, inline: Boolean): Response =
+        serveContent(session, file.name, file.length(), file.lastModified(), inline) { start ->
+            FileInputStream(file).apply { if (start > 0) channel.position(start) }
         }
 
-        val response = newChunkedResponse(Response.Status.OK, mime, FileInputStream(file))
-        response.addHeader("Content-Length", fileLength.toString())
-        response.addHeader("Accept-Ranges", "bytes")
-        return response
+    private fun serveContent(
+        session: IHTTPSession,
+        name: String,
+        length: Long,
+        modified: Long,
+        inline: Boolean,
+        open: (start: Long) -> InputStream
+    ): Response {
+        val etag = "\"${length.toString(16)}-${modified.toString(16)}\""
+        if (inline && session.headers["if-none-match"] == etag) {
+            return newFixedLengthResponse(Response.Status.NOT_MODIFIED, null, "").apply { addHeader("ETag", etag) }
+        }
+
+        // If the file changed since the client got its first part, it needs the whole file again.
+        val ifRange = session.headers["if-range"]
+        val range = session.headers["range"]?.takeIf { ifRange == null || ifRange == etag }?.let { parseRange(it, length) }
+        if (range != null && range.isEmpty()) {
+            return newFixedLengthResponse(Response.Status.RANGE_NOT_SATISFIABLE, "text/plain", "").apply {
+                addHeader("Content-Range", "bytes */$length")
+            }
+        }
+
+        val mime = getMimeType(name)
+        val contentType = if (inline && mime.startsWith("text/")) "$mime; charset=UTF-8" else mime
+        val start = range?.first ?: 0L
+        val count = if (range != null) range.last - range.first + 1 else length
+        val stream = open(start)
+
+        val status = if (range != null) Response.Status.PARTIAL_CONTENT else Response.Status.OK
+        return newFixedLengthResponse(status, contentType, stream, count).apply {
+            addHeader("Accept-Ranges", "bytes")
+            addHeader("ETag", etag)
+            addHeader("Cache-Control", "no-cache")
+            addHeader("X-Content-Type-Options", "nosniff")
+            addHeader("Content-Disposition", contentDisposition(if (inline) "inline" else "attachment", name))
+            if (range != null) addHeader("Content-Range", "bytes ${range.first}-${range.last}/$length")
+            // A shared web page must not run scripts that could use this server's API.
+            if (inline && (mime.contains("html") || mime.contains("xml"))) {
+                addHeader("Content-Security-Policy", "sandbox")
+            }
+        }
+    }
+
+    // ---- ZIP archives: browse and play without extracting, extract, create ----
+
+    private fun archiveFrom(path: String?): File? =
+        resolveSafeFile(path)?.takeIf { it.isFile }
+
+    private fun handleApiArchiveList(session: IHTTPSession): Response {
+        val zip = archiveFrom(session.parameters["path"]?.firstOrNull()) ?: return notFound()
+        val folder = session.parameters["folder"]?.firstOrNull() ?: ""
+        val items = try {
+            ZipTools.list(zip, folder)
+        } catch (e: Exception) {
+            return jsonError(UNPROCESSABLE, e.message ?: "Could not open this archive")
+        }
+        val array = JSONArray()
+        for (item in items) {
+            array.put(JSONObject().apply {
+                put("name", item.name)
+                put("path", item.path)
+                put("isDirectory", item.isDirectory)
+                put("size", item.size)
+                put("modified", item.modified)
+                put("mime", if (item.isDirectory) JSONObject.NULL else getMimeType(item.name))
+                put("itemCount", item.itemCount)
+                put("stored", item.isStored)
+            })
+        }
+        return newFixedLengthResponse(Response.Status.OK, "application/json", JSONObject().put("items", array).toString())
+    }
+
+    private fun handleApiArchiveFile(session: IHTTPSession): Response {
+        val zip = archiveFrom(session.parameters["path"]?.firstOrNull()) ?: return notFound()
+        val entryPath = session.parameters["entry"]?.firstOrNull() ?: return notFound()
+        val inline = session.parameters["download"]?.firstOrNull() != "1"
+        return try {
+            val entry = ZipTools.find(zip, entryPath) ?: return notFound()
+            serveContent(session, entry.name, entry.size, zip.lastModified(), inline) { start ->
+                // HEAD needs only the headers, so do not unpack anything for it.
+                if (session.method == Method.HEAD) ByteArrayInputStream(ByteArray(0)) else ZipTools.openEntry(zip, entry.path, start)
+            }
+        } catch (e: Exception) {
+            jsonError(UNPROCESSABLE, e.message ?: "Could not read this archive")
+        }
+    }
+
+    private fun handleApiExtract(session: IHTTPSession): Response {
+        val body = readJsonBody(session)
+        val zip = archiveFrom(body.optString("path")) ?: return notFound()
+        val target = zip.parentFile ?: return notFound()
+        val entries = body.optJSONArray("entries")?.let { arr -> List(arr.length()) { arr.getString(it) } }
+        val id = jobs.start(onDone = { log("ZIP", "Extracted ${it.name}", "From ${zip.name}") }) { progress ->
+            ZipTools.extract(zip, target, entries, progress)
+        }
+        return newFixedLengthResponse(Response.Status.OK, "application/json", JSONObject().put("job", id).toString())
+    }
+
+    private fun handleApiCompress(session: IHTTPSession): Response {
+        val body = readJsonBody(session)
+        val paths = body.optJSONArray("paths")?.let { arr -> List(arr.length()) { arr.getString(it) } }.orEmpty()
+        val sources = paths.map { resolveSafeFile(it) ?: return forbiddenResponse("Path forbidden") }.filter { it.exists() }
+        if (sources.isEmpty()) return jsonError(Response.Status.BAD_REQUEST, "Nothing selected")
+        val folder = sources.first().takeIf { it.path != rootCanonicalDir.path }?.parentFile ?: rootCanonicalDir
+        val name = File(body.optString("name").trim()).name.removeSuffix(".zip").ifBlank { "archive" }
+        val id = jobs.start(onDone = { log("ZIP", "Created ${it.name}", it.path) }) { progress ->
+            listOf(ZipTools.compress(sources, File(folder, "$name.zip"), progress))
+        }
+        return newFixedLengthResponse(Response.Status.OK, "application/json", JSONObject().put("job", id).toString())
+    }
+
+    private fun handleApiJob(session: IHTTPSession, cancel: Boolean): Response {
+        val id = session.parameters["id"]?.firstOrNull() ?: return notFound()
+        if (cancel) jobs.cancel(id)
+        val status = jobs.status(id) ?: return notFound()
+        return newFixedLengthResponse(Response.Status.OK, "application/json", status.toString())
+    }
+
+    private fun readJsonBody(session: IHTTPSession): JSONObject {
+        val body = mutableMapOf<String, String>()
+        session.parseBody(body)
+        return try { JSONObject(body["postData"] ?: "{}") } catch (_: org.json.JSONException) { JSONObject() }
+    }
+
+    override fun stop() {
+        mcp?.close()
+        jobs.shutdown()
+        EventHub.closeAll()
+        OfferedFiles.clear()
+        super.stop()
+        uploadLog.close()
+    }
+
+    /** Returns null when the header should be ignored, and an empty range when it cannot be satisfied. */
+    internal fun parseRange(header: String, length: Long): LongRange? {
+        val match = Regex("""bytes=(\d*)-(\d*)""").matchEntire(header.trim()) ?: return null
+        val (from, to) = match.destructured
+        return when {
+            from.isNotEmpty() -> {
+                val start = from.toLongOrNull() ?: return null
+                val end = if (to.isEmpty()) length - 1 else minOf(to.toLongOrNull() ?: return null, length - 1)
+                if (start >= length) LongRange.EMPTY else if (start > end) null else start..end
+            }
+            to.isNotEmpty() -> {
+                val suffix = to.toLongOrNull() ?: return null
+                if (suffix == 0L || length == 0L) LongRange.EMPTY else maxOf(0L, length - suffix) until length
+            }
+            else -> null
+        }
+    }
+
+    private fun contentDisposition(type: String, name: String): String {
+        val ascii = name.map { if (it.code in 32..126 && it != '"' && it != '\\') it else '_' }.joinToString("")
+        val encoded = URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+        return "$type; filename=\"$ascii\"; filename*=UTF-8''$encoded"
+    }
+
+    private fun notFound(): Response = jsonError(Response.Status.NOT_FOUND, "File not found")
+
+    private fun jsonError(status: Response.IStatus, message: String): Response =
+        newFixedLengthResponse(status, "application/json", JSONObject().put("error", message).toString())
+
+    /** For replies sent before the request body was read: the rest must not be parsed as a new request. */
+    private fun Response.closing(): Response = apply { addHeader("Connection", "close") }
+
+    private fun log(type: String, description: String, details: String, success: Boolean = true) {
+        try {
+            runBlocking { HrmApplication.actionLogRepository.logAction(type, description, details, success) }
+        } catch (_: Exception) {}
     }
 
     private fun handleApiZip(session: IHTTPSession): Response {
@@ -437,6 +742,10 @@ class HrmHttpServer(
             return newFixedLengthResponse(Response.Status.BAD_REQUEST, "text/plain", "Path is not a directory")
         }
 
+        return zipFolder(dir)
+    }
+
+    private fun zipFolder(dir: File): Response {
         val zipName = "${dir.name.ifEmpty { "files" }}.zip"
         val pipedIn = PipedInputStream()
         val pipedOut = PipedOutputStream(pipedIn)
@@ -455,7 +764,7 @@ class HrmHttpServer(
         onActivityEvent?.invoke("Downloaded ZIP: $zipName")
 
         val response = newChunkedResponse(Response.Status.OK, "application/zip", pipedIn)
-        response.addHeader("Content-Disposition", "attachment; filename=\"$zipName\"")
+        response.addHeader("Content-Disposition", contentDisposition("attachment", zipName))
         return response
     }
 
@@ -485,13 +794,19 @@ class HrmHttpServer(
 
     private fun handleApiUpload(session: IHTTPSession): Response {
         if (config.accessMode == AccessMode.READ_ONLY) {
-            return forbiddenResponse("Server is in Read-Only mode")
+            return forbiddenResponse("Server is in Read-Only mode").closing()
         }
 
         val reqPath = session.parameters["path"]?.firstOrNull() ?: ""
         val targetDir = resolveSafeFile(reqPath) ?: return forbiddenResponse("Path forbidden")
         if (!targetDir.exists() || !targetDir.isDirectory) {
             return newFixedLengthResponse(Response.Status.BAD_REQUEST, "application/json", "{\"error\":\"Target directory not found\"}")
+        }
+
+        // The web app sends one file per request as the raw body: no size limit and no temporary copies.
+        val rawName = session.parameters["name"]?.firstOrNull()
+        if (rawName != null && session.headers["content-type"]?.startsWith("multipart/") != true) {
+            return receiveRawUpload(session, targetDir, rawName)
         }
 
         val filesMap = mutableMapOf<String, String>()
@@ -501,19 +816,12 @@ class HrmHttpServer(
         for ((paramName, tempFilePath) in filesMap) {
             if (paramName.startsWith("file") || paramName == "upload") {
                 val originalFileName = session.parameters[paramName]?.firstOrNull() ?: "uploaded_${System.currentTimeMillis()}"
-                val cleanRel = originalFileName.replace('\\', '/').trimStart('/')
-                val destCandidate = File(targetDir, cleanRel).canonicalFile
-                val destFile = if (isInsideRoot(destCandidate) && (destCandidate.canonicalPath.startsWith(targetDir.canonicalPath + File.separator) || destCandidate.parentFile?.canonicalPath == targetDir.canonicalPath)) {
-                    destCandidate
-                } else {
-                    File(targetDir, File(originalFileName).name)
-                }
+                val destFile = uploadDestination(targetDir, originalFileName)
 
                 val tempFile = File(tempFilePath)
                 if (tempFile.exists()) {
                     destFile.parentFile?.mkdirs()
-                    tempFile.copyTo(destFile, overwrite = true)
-                    tempFile.delete()
+                    moveToFreeName(tempFile, destFile)
                     count++
                 }
             }
@@ -532,6 +840,64 @@ class HrmHttpServer(
             put("uploadedCount", count)
         }
         return newFixedLengthResponse(Response.Status.OK, "application/json", res.toString())
+    }
+
+    /** [mayGoOn] is asked again and again, so an upload can be ended from the phone. */
+    internal fun receiveRawUpload(session: IHTTPSession, targetDir: File, name: String, mayGoOn: () -> Boolean = { true }): Response {
+        val length = session.headers["content-length"]?.toLongOrNull()
+            ?: return jsonError(Response.Status.LENGTH_REQUIRED, "Missing file size").closing()
+        if (length > targetDir.usableSpace) {
+            return jsonError(INSUFFICIENT_STORAGE, "Not enough free space on the device").closing()
+        }
+        val wanted = uploadDestination(targetDir, name)
+        val folder = wanted.parentFile ?: targetDir
+        // Several uploads may create the same folder at once, so what counts is that it exists afterwards.
+        if (!folder.mkdirs() && !folder.isDirectory) {
+            return jsonError(Response.Status.CONFLICT, "The folder \"${folder.name}\" could not be created on the phone").closing()
+        }
+
+        // Write under a hidden name first, so an interrupted upload never looks like a finished file.
+        val part = File.createTempFile(".upload-", ".part", folder)
+        val saved = try {
+            part.outputStream().use { out ->
+                val buffer = ByteArray(256 * 1024)
+                var left = length
+                while (left > 0) {
+                    val read = session.inputStream.read(buffer, 0, minOf(left, buffer.size.toLong()).toInt())
+                    if (read < 0) throw java.io.EOFException("Upload was interrupted")
+                    if (!mayGoOn()) throw java.io.IOException("Stopped on the phone")
+                    out.write(buffer, 0, read)
+                    left -= read
+                }
+            }
+            moveToFreeName(part, wanted)
+        } catch (e: Exception) {
+            part.delete()
+            return jsonError(Response.Status.INTERNAL_ERROR, e.message ?: "Upload failed").closing()
+        }
+
+        totalUploads++
+        onActivityEvent?.invoke("Uploaded: ${saved.name}")
+        uploadLog.add(saved, targetDir)
+        val json = JSONObject().put("success", true).put("uploadedCount", 1).put("name", saved.name).put("path", saved.path)
+        return newFixedLengthResponse(Response.Status.OK, "application/json", json.toString())
+    }
+
+    /** Where an upload goes. Folder uploads carry a relative path, which must stay inside targetDir. */
+    private fun uploadDestination(targetDir: File, name: String): File {
+        val wanted = File(targetDir, name.replace('\\', '/').trimStart('/')).canonicalFile
+        return if (wanted.path.startsWith(targetDir.canonicalPath + File.separator)) wanted
+        else File(targetDir, File(name).name.ifEmpty { "upload" }.let { if (it == "..") "upload" else it })
+    }
+
+    /** Moves source to wanted, or to "name (1).ext" and so on, so an existing file is never replaced. */
+    private fun moveToFreeName(source: File, wanted: File): File = synchronized(moveLock) {
+        val dest = wanted.freeName()
+        if (!source.renameTo(dest)) {
+            source.copyTo(dest)
+            source.delete()
+        }
+        dest
     }
 
     private fun handleApiMkdir(session: IHTTPSession): Response {
@@ -601,7 +967,8 @@ class HrmHttpServer(
             return forbiddenResponse("Cannot recreate root shared directory")
         }
 
-        val created = if (newFolder.exists()) true else newFolder.mkdirs()
+        val created = newFolder.mkdirs() || newFolder.isDirectory
+        if (!created) return jsonError(Response.Status.CONFLICT, "The folder \"${newFolder.name}\" could not be created")
         onActivityEvent?.invoke("Created folder: ${newFolder.name}")
         try {
             runBlocking {
@@ -674,6 +1041,12 @@ class HrmHttpServer(
         }
         if (destFile.canonicalPath == rootCanonicalDir.canonicalPath) {
             return forbiddenResponse("Cannot rename to root shared directory")
+        }
+
+        // Changing only upper/lower case can hit the same file on Android storage; that is fine.
+        val sameFile = destFile.path.equals(sourceFile.path, ignoreCase = true)
+        if (destFile.exists() && !sameFile) {
+            return jsonError(Response.Status.CONFLICT, "\"${destFile.name}\" already exists")
         }
 
         val success = sourceFile.renameTo(destFile)
@@ -764,10 +1137,16 @@ class HrmHttpServer(
         return newFixedLengthResponse(Response.Status.OK, "application/json", res.toString())
     }
 
-    private fun handleApiClipboardGet(): Response {
+    private fun handleApiClipboardGet(session: IHTTPSession): Response {
         val items = try {
             runBlocking { HrmApplication.clipboardRepository.getHistory() }
         } catch (_: Exception) { emptyList() }
+
+        // Every open browser polls this, so do not resend a history that has not changed.
+        val etag = "\"${items.size}-${items.map { it.id }.hashCode()}\""
+        if (session.headers["if-none-match"] == etag) {
+            return newFixedLengthResponse(Response.Status.NOT_MODIFIED, null, "").apply { addHeader("ETag", etag) }
+        }
 
         val array = JSONArray()
         for (item in items) {
@@ -782,13 +1161,28 @@ class HrmHttpServer(
                 put("formattedSize", item.formattedSize)
                 put("formattedDate", item.formattedDate)
                 put("isLarge", item.isLarge)
+                item.path?.let { path ->
+                    put("fileUrl", "/api/shared?id=${item.id}")
+                    put("isFolder", File(path).isDirectory)
+                }
             }
             array.put(obj)
         }
-        return newFixedLengthResponse(Response.Status.OK, "application/json", array.toString())
+        return newFixedLengthResponse(Response.Status.OK, "application/json", array.toString()).apply {
+            addHeader("ETag", etag)
+            addHeader("Cache-Control", "no-cache")
+        }
     }
 
     private fun handleApiClipboardPost(session: IHTTPSession): Response {
+        if (config.accessMode == AccessMode.READ_ONLY) {
+            return forbiddenResponse("Server is in Read-Only mode").closing()
+        }
+        // Clips are held in memory on the device; larger files belong in an upload.
+        val length = session.headers["content-length"]?.toLongOrNull() ?: 0L
+        if (length > MAX_CLIP_REQUEST_BYTES) {
+            return jsonError(Response.Status.PAYLOAD_TOO_LARGE, "Too large for the clipboard. Upload it as a file instead.").closing()
+        }
         val body = mutableMapOf<String, String>()
         session.parseBody(body)
         val postData = body["postData"] ?: ""
@@ -843,10 +1237,16 @@ class HrmHttpServer(
         context?.let { ctx ->
             Handler(Looper.getMainLooper()).post {
                 try {
-                    val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    val clip = ClipData.newPlainText(WEB_CLIP_LABEL, item.content)
-                    cm?.setPrimaryClip(clip)
-                    Toast.makeText(ctx, "Copied from Web: ${item.content.take(30)}...", Toast.LENGTH_SHORT).show()
+                    val message = if (item.type == ClipboardType.FILE) {
+                        "Received ${item.fileName ?: "a file"}. Open Clipboard to save it."
+                    } else {
+                        val clip = if (item.type == ClipboardType.IMAGE) ClipMedia.imageClip(ctx, item, WEB_CLIP_LABEL)
+                        else ClipData.newPlainText(WEB_CLIP_LABEL, item.content)
+                        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        if (clip != null) cm?.setPrimaryClip(clip)
+                        if (item.type == ClipboardType.IMAGE) "Image copied from web" else "Copied from web: ${item.content.take(30)}"
+                    }
+                    Toast.makeText(ctx, message, Toast.LENGTH_SHORT).show()
                 } catch (_: Exception) {}
             }
         }
@@ -860,6 +1260,9 @@ class HrmHttpServer(
     }
 
     private fun handleApiClipboardDelete(session: IHTTPSession): Response {
+        if (config.accessMode == AccessMode.READ_ONLY) {
+            return forbiddenResponse("Server is in Read-Only mode")
+        }
         val id = session.parameters["id"]?.firstOrNull()
         val clearAll = session.parameters["all"]?.firstOrNull() == "true"
 
@@ -923,8 +1326,7 @@ class HrmHttpServer(
                 val dest = File(destDir, safe)
                 val tmp = File(tmpPath)
                 if (tmp.exists()) {
-                    tmp.copyTo(dest, overwrite = true)
-                    tmp.delete()
+                    moveToFreeName(tmp, dest)
                     count++
                 }
             }
@@ -939,11 +1341,9 @@ class HrmHttpServer(
         if (uri != "/" && uri.isNotEmpty()) {
             val file = resolveSafeFile(uri)
             if (file != null && file.exists() && file.isFile) {
-                totalDownloads++
-                val mime = getMimeType(file.name)
-                val res = newChunkedResponse(Response.Status.OK, mime, FileInputStream(file))
-                res.addHeader("Content-Disposition", "attachment; filename=\"${file.name}\"")
-                return res
+                val inline = session.parameters.containsKey("view")
+                if (!inline && session.headers["range"] == null) totalDownloads++
+                return serveFile(session, file, inline)
             }
         }
 
@@ -960,7 +1360,9 @@ class HrmHttpServer(
     private fun renderQuickShareHtml(dir: File): Response {
         val isRoot = dir.canonicalPath == rootCanonicalDir.canonicalPath
         val relPath = getRelativePath(dir)
-        val files = dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
+        val files = dir.listFiles()?.filter { !it.name.startsWith(".") }
+            ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
+        val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
         val isFullAccess = config.accessMode == AccessMode.FULL_ACCESS
 
         val sb = StringBuilder()
@@ -970,7 +1372,7 @@ class HrmHttpServer(
             <head>
                 <meta charset="UTF-8">
                 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <title>HRM Quick Share - ${escapeHtml(dir.name.ifEmpty { "Shared Folder" })}</title>
+                <title>HRM Quick Share - ${if (isRoot) "Shared files" else escapeHtml(dir.name)}</title>
                 <style>
                     :root {
                         --bg: #121212; --surface: #1E1E1E; --border: #2C2C2E;
@@ -1067,7 +1469,7 @@ class HrmHttpServer(
 
             sb.append("""
                 <tr>
-                    <td><a class="file-link" href="$href">$icon ${escapeHtml(file.name)}</a></td>
+                    <td><a class="file-link" href="$href${if (isDir) "" else "?view=1"}"${if (isDir) "" else " target=\"_blank\""}>$icon ${escapeHtml(file.name)}</a></td>
                     <td>$sizeStr</td>
                     <td>$dateStr</td>
                     <td><a class="btn-dl" href="$href" ${if (!isDir) "download" else ""}>${if (isDir) "Open" else "Download"}</a></td>
@@ -1098,7 +1500,8 @@ class HrmHttpServer(
         .replace(">", "&gt;")
         .replace("\"", "&quot;")
 
-    private fun servePinPage(error: String? = null): Response {
+    private fun servePinPage(error: String? = null, waitSeconds: Int = 0): Response {
+        val message = if (waitSeconds > 0) "Too many wrong PINs. Try again in ${PinGuard.describeWait(waitSeconds)}." else error
         val html = """
             <!DOCTYPE html>
             <html>
@@ -1116,17 +1519,37 @@ class HrmHttpServer(
                 <div class="box">
                     <h2>🔒 Protected Share</h2>
                     <p style="color:#aaa; font-size:0.85rem; margin-top:0.5rem;">Enter the PIN provided on the host device to continue</p>
-                    ${if (error != null) "<p style=\"color:#EF5350; font-size:0.85rem;\">$error</p>" else ""}
+                    ${if (message != null) "<p id=\"error\" style=\"color:#EF5350; font-size:0.85rem;\">$message</p>" else ""}
                     <form action="/auth" method="post">
                         <input type="password" name="pin" placeholder="••••" required autofocus maxlength="12" />
                         <button type="submit">Unlock Files</button>
                     </form>
                 </div>
+                ${if (waitSeconds > 0) waitScript(waitSeconds) else ""}
             </body>
             </html>
         """.trimIndent()
-        return newFixedLengthResponse(Response.Status.OK, "text/html; charset=UTF-8", html)
+        val status = if (waitSeconds > 0) Response.Status.TOO_MANY_REQUESTS else Response.Status.OK
+        return newFixedLengthResponse(status, "text/html; charset=UTF-8", html).apply {
+            if (waitSeconds > 0) addHeader("Retry-After", waitSeconds.toString())
+        }
     }
+
+    /** Counts down on the PIN page and keeps the button off until the next try can work. */
+    private fun waitScript(seconds: Int): String = """
+        <script>
+            const end = Date.now() + $seconds * 1000, button = document.querySelector('button'), error = document.getElementById('error');
+            const tick = () => {
+                const left = Math.ceil((end - Date.now()) / 1000);
+                button.disabled = left > 0;
+                error.textContent = left > 0
+                    ? 'Too many wrong PINs. Try again in ' + (left < 60 ? left + ' s' : Math.ceil(left / 60) + ' min') + '.'
+                    : 'You can try again now.';
+                if (left > 0) setTimeout(tick, 500);
+            };
+            tick();
+        </script>
+    """.trimIndent()
 
     internal fun isInsideRoot(file: File): Boolean {
         return try {
@@ -1187,7 +1610,7 @@ class HrmHttpServer(
         return newFixedLengthResponse(Response.Status.FORBIDDEN, "application/json", json.toString())
     }
 
-    private fun getMimeType(fileName: String): String {
+    internal fun getMimeType(fileName: String): String {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         return try {
             MimeTypeMap.getSingleton()?.getMimeTypeFromExtension(ext)

@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -55,6 +56,8 @@ private const val MAX_EDITABLE_CHARS = 100_000
 fun TextEditorScreen(
     filePath: String,
     repository: FileManagerRepository,
+    /** For temporary copies, such as a file opened from a ZIP, where edits would be lost. */
+    viewOnly: Boolean = false,
     onNavigateBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -65,7 +68,7 @@ fun TextEditorScreen(
     var isLoading by remember { mutableStateOf(true) }
     // Only the first MAX_EDITABLE_CHARS are loaded, so saving a longer file would cut off the rest.
     val isTooLargeToEdit = remember(filePath) { file.length() > MAX_EDITABLE_CHARS }
-    var isReadOnly by remember(filePath) { mutableStateOf(isTooLargeToEdit) }
+    var isReadOnly by remember(filePath) { mutableStateOf(viewOnly || isTooLargeToEdit) }
     var isModified by remember { mutableStateOf(false) }
 
     LaunchedEffect(filePath) {
@@ -87,7 +90,7 @@ fun TextEditorScreen(
                 title = {
                     Column {
                         Text(file.name + if (isModified) " *" else "", fontWeight = FontWeight.Bold)
-                        Text(if (isTooLargeToEdit) "Preview only • too large to edit" else "$lineCount lines • ${file.length()} bytes", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(if (isTooLargeToEdit) "Preview only • too large to edit" else if (viewOnly) "Preview only • extract it to edit" else "$lineCount lines • ${file.length()} bytes", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 },
                 navigationIcon = {
@@ -96,7 +99,7 @@ fun TextEditorScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { isReadOnly = !isReadOnly }, enabled = !isTooLargeToEdit) {
+                    IconButton(onClick = { isReadOnly = !isReadOnly }, enabled = !viewOnly && !isTooLargeToEdit) {
                         Icon(if (isReadOnly) Icons.Default.Lock else Icons.Default.Edit, contentDescription = "Toggle Read-Only")
                     }
                     if (!isReadOnly) {
@@ -144,17 +147,18 @@ fun TextEditorScreen(
                             .padding(horizontal = 8.dp, vertical = 8.dp),
                         horizontalAlignment = Alignment.End
                     ) {
-                        for (i in 1..lineCount) {
-                            Text(
-                                text = i.toString(),
-                                style = TextStyle(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
-                                    lineHeight = 20.sp
-                                )
+                        // One Text for all numbers: separate ones are shorter than the lines beside them.
+                        val numbers = remember(lineCount) { (1..lineCount).joinToString("\n") }
+                        Text(
+                            text = numbers,
+                            style = TextStyle(
+                                fontFamily = FontFamily.Monospace,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
+                                lineHeight = 20.sp,
+                                textAlign = TextAlign.End
                             )
-                        }
+                        )
                     }
                 }
 
