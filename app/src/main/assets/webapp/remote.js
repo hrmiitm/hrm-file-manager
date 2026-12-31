@@ -147,6 +147,15 @@
 
   // ---- The connection ----
 
+  // Phones encode H.264 with their video chip and everything else with the processor. The phone answers
+  // in the order asked for here; one without such a chip leaves H.264 out, and VP8 is next.
+  function preferH264(transceiver) {
+    const codecs = RTCRtpReceiver.getCapabilities?.('video')?.codecs;
+    if (!codecs || !transceiver.setCodecPreferences) return;
+    const isH264 = codec => codec.mimeType.toLowerCase() === 'video/h264';
+    transceiver.setCodecPreferences([...codecs.filter(isH264), ...codecs.filter(codec => !isH264(codec))]);
+  }
+
   async function connect(mine) {
     disconnect();
     tabs.postMessage('connecting');
@@ -159,7 +168,9 @@
       pictures: peer.createDataChannel('pictures')
     };
     connection = current;
-    const receiver = peer.addTransceiver('video', { direction: 'recvonly' }).receiver;
+    const transceiver = peer.addTransceiver('video', { direction: 'recvonly' });
+    const receiver = transceiver.receiver;
+    preferH264(transceiver);
     // Show every frame at once. The usual buffer makes films smooth, but here it is only delay.
     if ('jitterBufferTarget' in receiver) receiver.jitterBufferTarget = 0;
     if ('playoutDelayHint' in receiver) receiver.playoutDelayHint = 0;

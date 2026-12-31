@@ -261,8 +261,6 @@ class ArchiveManager {
                             isDirectory = isDir,
                             extension = ext,
                             isHidden = cleanName.startsWith("."),
-                            canRead = true,
-                            canWrite = false,
                             itemCount = 0
                         )
                     )

@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import java.io.File
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -66,7 +67,11 @@ fun FilePropertiesDialog(
                 PropertyRow("Path", item.path)
                 PropertyRow("Size", "${item.formattedSize} (${item.size} bytes)")
                 PropertyRow("Modified", item.formattedDate)
-                PropertyRow("Permissions", "Read: ${if (item.canRead) "Yes" else "No"} • Write: ${if (item.canWrite) "Yes" else "No"}")
+                val permissions = remember(item.path) {
+                    val file = File(item.path)
+                    "Read: ${if (file.canRead()) "Yes" else "No"} • Write: ${if (file.canWrite()) "Yes" else "No"}"
+                }
+                PropertyRow("Permissions", permissions)
 
                 if (!item.isDirectory) {
                     Spacer(modifier = Modifier.height(12.dp))

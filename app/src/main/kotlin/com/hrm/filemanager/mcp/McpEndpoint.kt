@@ -1,5 +1,6 @@
 package com.hrm.filemanager.mcp
 
+import com.hrm.filemanager.BuildConfig
 import com.hrm.filemanager.server.HrmHttpServer
 import fi.iki.elonen.NanoHTTPD.IHTTPSession
 import fi.iki.elonen.NanoHTTPD.Method
@@ -259,7 +260,7 @@ class McpEndpoint(private val access: AgentAccess, private val server: HrmHttpSe
 
     private fun capabilities() = JSONObject().put("tools", JSONObject())
 
-    private fun serverInfo() = JSONObject().put("name", "hrm-phone").put("title", "HRM File Manager").put("version", "1.0.0")
+    private fun serverInfo() = JSONObject().put("name", "hrm-phone").put("title", "HRM File Manager").put("version", BuildConfig.VERSION_NAME)
 
     private fun instructions(agent: Agent): String {
         val s = access.settings.value

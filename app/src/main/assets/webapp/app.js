@@ -775,6 +775,7 @@
     // Device Name
     if (currentInfo && currentInfo.deviceName) {
       dom.serverDeviceName.textContent = currentInfo.deviceName;
+      document.getElementById('serverVersionBadge').textContent = 'v' + currentInfo.version;
     }
 
     const hasRemote = !!(currentInfo && currentInfo.remoteAvailable);

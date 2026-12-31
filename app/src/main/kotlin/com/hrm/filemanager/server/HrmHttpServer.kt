@@ -7,12 +7,14 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.MimeTypeMap
 import android.widget.Toast
+import com.hrm.filemanager.BuildConfig
 import com.hrm.filemanager.HrmApplication
 import com.hrm.filemanager.data.ClipMedia
 import com.hrm.filemanager.data.ZipTools
 import com.hrm.filemanager.data.freeName
 import com.hrm.filemanager.data.model.ClipboardItem
 import com.hrm.filemanager.data.model.ClipboardType
+import com.hrm.filemanager.data.model.FileFacts
 import com.hrm.filemanager.mcp.AgentAccess
 import com.hrm.filemanager.mcp.McpEndpoint
 import com.hrm.filemanager.remote.RemoteApi
@@ -371,7 +373,7 @@ class HrmHttpServer(
         val isRo = config.accessMode == AccessMode.READ_ONLY
         val json = JSONObject().apply {
             put("appName", "HRM File Manager")
-            put("version", "1.0.0")
+            put("version", BuildConfig.VERSION_NAME)
             put("rootPath", rootCanonicalDir.absolutePath)
             put("currentPath", rootCanonicalDir.absolutePath)
             put("deviceName", deviceModel)
@@ -435,16 +437,17 @@ class HrmHttpServer(
 
         val items = JSONArray()
         if (targetFile.isDirectory) {
-            val files = targetFile.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
-            for (file in files) {
-                val isDir = file.isDirectory
+            val folder = getRelativePath(targetFile).trimEnd('/')
+            for (facts in FileFacts.list(targetFile).orEmpty()) {
+                val file = facts.file
+                val isDir = facts.isDirectory
                 val obj = JSONObject().apply {
                     put("name", file.name)
                     put("path", file.absolutePath)
-                    put("relativePath", getRelativePath(file))
+                    put("relativePath", "$folder/${file.name}")
                     put("isDirectory", isDir)
-                    put("size", if (isDir) 0L else file.length())
-                    put("modified", file.lastModified())
+                    put("size", facts.size)
+                    put("modified", facts.modified)
                     put("mime", if (isDir) JSONObject.NULL else getMimeType(file.name))
                     put("ext", file.extension.lowercase())
                     put("itemCount", if (isDir) (file.list()?.size ?: 0) else 0)
@@ -1360,8 +1363,7 @@ class HrmHttpServer(
     private fun renderQuickShareHtml(dir: File): Response {
         val isRoot = dir.canonicalPath == rootCanonicalDir.canonicalPath
         val relPath = getRelativePath(dir)
-        val files = dir.listFiles()?.filter { !it.name.startsWith(".") }
-            ?.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() })) ?: emptyList()
+        val files = FileFacts.list(dir).orEmpty().filter { !it.name.startsWith(".") }
         val dateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
         val isFullAccess = config.accessMode == AccessMode.FULL_ACCESS
 
@@ -1459,12 +1461,13 @@ class HrmHttpServer(
             """.trimIndent())
         }
 
-        for (file in files) {
-            val fileRel = getRelativePath(file)
-            val isDir = file.isDirectory
+        for (facts in files) {
+            val file = facts.file
+            val fileRel = "${relPath.trimEnd('/')}/${file.name}"
+            val isDir = facts.isDirectory
             val icon = if (isDir) "📁" else getFileEmoji(file.name)
-            val sizeStr = if (isDir) "—" else formatFileSize(file.length())
-            val dateStr = dateFormat.format(Date(file.lastModified()))
+            val sizeStr = if (isDir) "—" else formatFileSize(facts.size)
+            val dateStr = dateFormat.format(Date(facts.modified))
             val href = if (isDir) "/?dir=${URLEncoder.encode(fileRel, "UTF-8")}" else "/${URLEncoder.encode(fileRel.trimStart('/'), "UTF-8")}"
 
             sb.append("""

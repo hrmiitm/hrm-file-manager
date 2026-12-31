@@ -5,11 +5,9 @@ import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
-import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpSender
-import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.VideoTrack
@@ -61,7 +59,6 @@ class Viewer(
         peer.addTrack(track, listOf("phone"))
         // Asked only once: every call makes the objects of the call before unusable.
         val video = peer.transceivers.find { it.sender.track() != null } ?: error("The browser does not accept video")
-        preferH264(video)
         sender = video.sender
         val created = CompletableFuture<SessionDescription>()
         peer.createAnswer(object : Sdp() {
@@ -83,14 +80,6 @@ class Viewer(
         }
         Thread.sleep(150) // The other addresses, such as IPv6, come right after the first.
         return peer.localDescription.description
-    }
-
-    /** H.264 first: it is what phones encode in hardware. Without that it is not offered, and VP8 is used. */
-    private fun preferH264(transceiver: RtpTransceiver) {
-        val codecs = factory.getRtpSenderCapabilities(MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO).codecs
-        val order = listOf("H264", "VP8")
-        val main = codecs.filter { it.name.uppercase() in order }.sortedBy { order.indexOf(it.name.uppercase()) }
-        transceiver.setCodecPreferences(main + codecs.filter { it.name.lowercase() == "rtx" })
     }
 
     fun apply(quality: Quality) {

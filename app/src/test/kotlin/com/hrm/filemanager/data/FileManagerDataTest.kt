@@ -3,6 +3,7 @@ package com.hrm.filemanager.data
 import com.hrm.filemanager.data.model.ClipboardItem
 import com.hrm.filemanager.data.model.ClipboardType
 import com.hrm.filemanager.data.model.FileCategory
+import com.hrm.filemanager.data.model.FileFacts
 import com.hrm.filemanager.data.model.FileItem
 import com.hrm.filemanager.data.model.OperationProgress
 import com.hrm.filemanager.data.model.SortOption
@@ -436,5 +437,41 @@ class FileManagerDataTest {
             listOf("beach.jpg", "notes.txt"),
             fileRepo.recentFiles(workDir.path, limit = 2).map { it.name }
         )
+    }
+
+    @Test
+    fun aFolderListHasTheSameFactsAsTheFiles() {
+        val folder = File(workDir, "list").apply { mkdirs() }
+        File(folder, "b.txt").apply { writeText("four"); setLastModified(5_000_000L) }
+        File(folder, "A.txt").writeText("1")
+        File(folder, "z folder").mkdirs()
+        File(folder, "हिंदी.txt").writeText("x")
+
+        val list = FileFacts.list(folder)!!
+        assertEquals(listOf("z folder", "A.txt", "b.txt", "हिंदी.txt"), list.map { it.name })
+        for (facts in list) {
+            assertEquals(facts.file.isDirectory, facts.isDirectory)
+            assertEquals(if (facts.isDirectory) 0L else facts.file.length(), facts.size)
+            assertEquals(facts.file.lastModified() / 1000, facts.modified / 1000)
+        }
+        assertEquals("b.txt", FileFacts.list(folder, compareByDescending { it.size })!![1].name)
+        assertEquals(0L, FileFacts.of(File(folder, "gone")).size)
+        assertEquals(null, FileFacts.list(File(folder, "A.txt")))
+    }
+
+    @Test
+    fun aWalkFindsEverythingItMayAndCanBeStopped() {
+        val top = File(workDir, "walk")
+        for (n in 1..250) File(top, "d$n/sub").apply { mkdirs() }.resolve("f$n.txt").writeText("x")
+        File(top, "closed/secret.txt").apply { parentFile!!.mkdirs() }.writeText("x")
+
+        val found = FileFacts.walk(top, enter = { it.name != "closed" }, onProgress = {}, keep = { it.extension == "txt" })
+        assertEquals((1..250).map { "f$it.txt" }.toSet(), found.map { it.name }.toSet())
+        assertEquals(250, found.size)
+
+        val stopped = runCatching {
+            FileFacts.walk(top, enter = { true }, onProgress = { throw InterruptedException() }, keep = { true })
+        }
+        assertTrue(stopped.exceptionOrNull() is InterruptedException)
     }
 }

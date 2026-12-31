@@ -12,8 +12,8 @@ android {
         applicationId = "com.hrm.filemanager"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The WebRTC library is about 12 MB for each of these; 32-bit x86 phones do not exist.
@@ -50,6 +50,7 @@ android {
     buildFeatures {
         compose = true
         aidl = true
+        buildConfig = true
     }
     packaging {
         resources {

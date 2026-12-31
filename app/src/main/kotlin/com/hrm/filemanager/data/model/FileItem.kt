@@ -86,8 +86,6 @@ data class FileItem(
     val mimeType: String? = null,
     val extension: String = "",
     val isHidden: Boolean = false,
-    val canRead: Boolean = true,
-    val canWrite: Boolean = true,
     val itemCount: Int = 0
 ) {
     val formattedSize: String
@@ -142,7 +140,8 @@ data class FileItem(
         )
 
         fun fromFile(file: File): FileItem {
-            val isDir = file.isDirectory
+            val facts = FileFacts.of(file)
+            val isDir = facts.isDirectory
             val itemsCount = if (isDir) (file.list()?.size ?: 0) else 0
             val ext = if (isDir) "" else file.extension.lowercase(Locale.ROOT)
             val mime = if (isDir) null else {
@@ -158,14 +157,12 @@ data class FileItem(
             return FileItem(
                 name = file.name,
                 path = file.absolutePath,
-                size = if (isDir) 0L else file.length(),
-                lastModified = file.lastModified(),
+                size = facts.size,
+                lastModified = facts.modified,
                 isDirectory = isDir,
                 mimeType = mime,
                 extension = ext,
-                isHidden = file.name.startsWith(".") || (try { file.isHidden } catch (_: Throwable) { false }),
-                canRead = file.canRead(),
-                canWrite = file.canWrite(),
+                isHidden = file.name.startsWith("."),
                 itemCount = itemsCount
             )
         }

@@ -296,7 +296,7 @@ class FileManagerRepositoryImpl(
         val rawFiles = dir.listFiles() ?: return@withContext emptyList()
 
         var items = rawFiles
-            .filter { showHidden || (!it.name.startsWith(".") && !it.isHidden) }
+            .filter { showHidden || !it.name.startsWith(".") }
             .map { FileItem.fromFile(it) }
 
         if (categoryFilter != null) {

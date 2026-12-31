@@ -5,7 +5,7 @@
 [![Android](https://img.shields.io/badge/Platform-Android_8.0+-3DDC84.svg?style=flat&logo=android)](https://www.android.com/)
 [![Kotlin](https://img.shields.io/badge/Language-Kotlin_2.0.21-7F52FF.svg?style=flat&logo=kotlin)](https://kotlinlang.org/)
 [![Compose](https://img.shields.io/badge/UI-Jetpack_Compose_Material_3-4285F4.svg?style=flat&logo=jetpackcompose)](https://developer.android.com/jetpack/compose)
-[![Tests](https://img.shields.io/badge/Unit_Tests-191%2F191_Passing-brightgreen.svg?style=flat)](app/src/test/kotlin/com/hrm/filemanager/)
+[![Tests](https://img.shields.io/badge/Unit_Tests-193%2F193_Passing-brightgreen.svg?style=flat)](app/src/test/kotlin/com/hrm/filemanager/)
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg?style=flat)](LICENSE)
 
 ---
@@ -153,12 +153,12 @@ file-manager/
 
 ### Run Unit Tests
 ```bash
-JAVA_HOME=/home/kit/.jdks/jdk-17.0.21+9 ./gradlew testDebugUnitTest
+JAVA_HOME=~/.jdks/jdk-17.0.21+9 ./gradlew testDebugUnitTest
 ```
 
 ### Build Debug APK
 ```bash
-JAVA_HOME=/home/kit/.jdks/jdk-17.0.21+9 ./gradlew assembleDebug
+JAVA_HOME=~/.jdks/jdk-17.0.21+9 ./gradlew assembleDebug
 ```
 The compiled APK will be located at:
 ```

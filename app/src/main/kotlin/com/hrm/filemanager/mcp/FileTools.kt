@@ -1,6 +1,7 @@
 package com.hrm.filemanager.mcp
 
 import com.hrm.filemanager.data.ZipTools
+import com.hrm.filemanager.data.model.FileFacts
 import com.hrm.filemanager.data.model.StorageVolumeInfo
 import com.hrm.filemanager.data.repository.FileManagerRepositoryImpl
 import com.hrm.filemanager.server.AccessMode
@@ -150,12 +151,12 @@ class FileTools(private val access: AgentAccess, private val server: HrmHttpServ
         if (!folder.isDirectory) throw ToolException("${folder.path} is a file. Use files_info or files_read.")
         val offset = call.args.optInt("offset").coerceAtLeast(0)
         val order = when (call.args.optString("sort")) {
-            "newest" -> compareByDescending<File> { it.lastModified() }
-            "largest" -> compareByDescending { it.length() }
+            "newest" -> compareByDescending<FileFacts> { it.modified }
+            "largest" -> compareByDescending { it.size }
             else -> compareBy { it.name.lowercase() }
         }
-        val all = (folder.listFiles() ?: throw ToolException("Android does not let this app read ${folder.path}."))
-            .filter { it.name != TRASH }.sortedWith(compareBy<File> { !it.isDirectory }.then(order))
+        val all = (FileFacts.list(folder, order) ?: throw ToolException("Android does not let this app read ${folder.path}."))
+            .filter { it.name != TRASH }.map { it.file }
         val shown = all.drop(offset).take(MAX_ITEMS)
         val more = all.size - offset - shown.size
         return ToolReply(
@@ -169,13 +170,12 @@ class FileTools(private val access: AgentAccess, private val server: HrmHttpServ
         if (query.isEmpty()) throw ToolException("Say what to look for.")
         val folder = existing(call.args.optString("path"))
         call.summary = "Searched files in ${folder.path}"
-        val found = mutableListOf<File>()
-        for (file in folder.walkTopDown().onEnter { it.name != TRASH && server.isInsideRoot(it) }) {
-            call.checkCancelled()
-            if (file != folder && file.name.lowercase().contains(query)) found += file
-        }
+        val found = FileFacts.walk(
+            folder, enter = { it.name != TRASH && server.isInsideRoot(it) }, onProgress = call::checkCancelled,
+            keep = { it.name.lowercase().contains(query) }
+        )
         if (found.isEmpty()) return ToolReply("Nothing found in ${folder.path}.")
-        val shown = found.sortedByDescending { it.lastModified() }.take(MAX_ITEMS)
+        val shown = found.sortedByDescending { it.modified }.take(MAX_ITEMS).map { it.file }
         return ToolReply(
             "${found.size} found" + (if (found.size > shown.size) ", the ${shown.size} newest are" else "") + " (paths from ${root.path})\n" +
                 untrusted(shown.joinToString("\n") { describe(it, it.relativeTo(root).path) })

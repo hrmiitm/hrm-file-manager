@@ -44,7 +44,7 @@ Welcome to the **HRM File Manager** codebase. This guide is written for autonomo
 | **UI Framework** | Jetpack Compose 1.7.5, Material 3 (1.3.1) |
 | **Architecture** | Clean Architecture + MVVM (Repositories, StateFlow, Coroutines) |
 | **Build System** | Gradle 8.10.2, Android Gradle Plugin (AGP) 8.7.2 |
-| **Java Requirement** | OpenJDK 17 (e.g. `/home/kit/.jdks/jdk-17.0.21+9`) |
+| **Java Requirement** | OpenJDK 17 (e.g. `~/.jdks/jdk-17.0.21+9`) |
 | **Embedded Server** | NanoHTTPD 2.3.1 (wrapped in an Android Foreground Service) |
 | **SFTP** | Apache MINA SSHD 2.21.0 |
 | **Live Screen** | WebRTC (`io.github.webrtc-sdk:android` 150.7871.10) |
@@ -132,17 +132,17 @@ file-manager/
 **Important**: Android Gradle Plugin 8.7+ requires **Java 17 or Java 21**. It will reject Java 25 or older Java 11.
 An Adoptium OpenJDK 17 installation is available on this environment:
 ```bash
-export JAVA_HOME=/home/kit/.jdks/jdk-17.0.21+9
+export JAVA_HOME=~/.jdks/jdk-17.0.21+9
 export PATH=$JAVA_HOME/bin:$PATH
 ```
-This is also configured in `gradle.properties` (`org.gradle.java.home=/home/kit/.jdks/jdk-17.0.21+9`).
+Gradle uses the Java that `JAVA_HOME` names. Put the path of your own JDK 17 there.
 
 ### 4.2 Essential Commands
 
 | Task | Command |
 |---|---|
-| **Run All Unit Tests** | `JAVA_HOME=/home/kit/.jdks/jdk-17.0.21+9 ./gradlew testDebugUnitTest` |
-| **Build Debug APK** | `JAVA_HOME=/home/kit/.jdks/jdk-17.0.21+9 ./gradlew assembleDebug` |
+| **Run All Unit Tests** | `JAVA_HOME=~/.jdks/jdk-17.0.21+9 ./gradlew testDebugUnitTest` |
+| **Build Debug APK** | `JAVA_HOME=~/.jdks/jdk-17.0.21+9 ./gradlew assembleDebug` |
 | **Validate Web JavaScript** | `node -c app/src/main/assets/webapp/app.js` |
 | **Inspect Generated APK** | `ls -lh app/build/outputs/apk/debug/app-debug.apk` |
 
@@ -158,7 +158,7 @@ The embedded HTTP server is designed to work in isolated local Wi-Fi or offline 
 - All CSS styles, SVG icons, and JavaScript functions must remain 100% bundled locally in `app/src/main/assets/webapp/`.
 
 ### Rule 2: Zip Slip Path Traversal Defense
-When handling ZIP extractions in [`ArchiveManager.kt`](file:///home/kit/Documents/Sep2026/work/file-manager/app/src/main/kotlin/com/hrm/filemanager/data/repository/ArchiveManager.kt), always validate that the canonical destination path begins with the canonical target directory:
+When handling ZIP extractions in [`ArchiveManager.kt`](app/src/main/kotlin/com/hrm/filemanager/data/repository/ArchiveManager.kt), always validate that the canonical destination path begins with the canonical target directory:
 ```kotlin
 val targetFile = File(outputDir, entry.name)
 val canonicalDest = targetFile.canonicalPath
@@ -180,7 +180,7 @@ To prevent network congestion on mobile Wi-Fi and UI freezing:
 - The Android `ClipboardScreen` checks `item.isLarge` and prompts the user before broadcasting large payloads.
 
 ### Rule 5: Android Background Sharing Reliability
-When HTTP file sharing is running, [`ShareForegroundService.kt`](file:///home/kit/Documents/Sep2026/work/file-manager/app/src/main/kotlin/com/hrm/filemanager/server/ShareForegroundService.kt) maintains:
+When HTTP file sharing is running, [`ShareForegroundService.kt`](app/src/main/kotlin/com/hrm/filemanager/server/ShareForegroundService.kt) maintains:
 - A persistent Foreground Service notification with channel priority.
 - A `PowerManager.WakeLock` (`PARTIAL_WAKE_LOCK`).
 - A `WifiManager.WifiLock` (`WIFI_MODE_FULL_HIGH_PERF`).
@@ -193,6 +193,7 @@ Agents modifying the server or service lifecycle must ensure locks are acquired 
 ### Rule 7: Large Files and Existing Files
 - Files can be many GB: stream them (`serveFile`, `receiveRawUpload`), never read one whole into memory.
 - Nothing may replace an existing file silently: use `File.freeName()` for new files and refuse a rename onto one.
+- On a real phone every file question (`isDirectory`, `length()`, `lastModified()`) is slow, and storage can hold 150,000 files: read a file once with `FileFacts`, and never ask again while sorting.
 - The web page is served over plain `http`, so `navigator.clipboard` is missing on other devices: use `copyText()`.
 
 ### Rule 8: One APK
@@ -213,9 +214,9 @@ Remember that in Jetpack Compose Material 3:
 ### Rule 11: Test-Driven Integrity
 Whenever modifying repositories (`FileManagerRepository`, `ArchiveManager`, `RecycleBinManager`, `StorageAnalyticsRepository`, `ClipboardRepository`, `ActionLogRepository`), run:
 ```bash
-JAVA_HOME=/home/kit/.jdks/jdk-17.0.21+9 ./gradlew testDebugUnitTest
+JAVA_HOME=~/.jdks/jdk-17.0.21+9 ./gradlew testDebugUnitTest
 ```
-Ensure all 191 tests pass without regressions before marking tasks complete.
+Ensure all 193 tests pass without regressions before marking tasks complete.
 
 ---
 
@@ -273,8 +274,8 @@ The embedded NanoHTTPD server in `HrmHttpServer.kt` handles the following endpoi
 
 ## 8. Summary Checklist Before Submitting Code Changes
 
-- [ ] `JAVA_HOME=/home/kit/.jdks/jdk-17.0.21+9 ./gradlew testDebugUnitTest` runs with **BUILD SUCCESSFUL**.
-- [ ] `JAVA_HOME=/home/kit/.jdks/jdk-17.0.21+9 ./gradlew assembleDebug` compiles the APK cleanly.
+- [ ] `JAVA_HOME=~/.jdks/jdk-17.0.21+9 ./gradlew testDebugUnitTest` runs with **BUILD SUCCESSFUL**.
+- [ ] `JAVA_HOME=~/.jdks/jdk-17.0.21+9 ./gradlew assembleDebug` compiles the APK cleanly.
 - [ ] No external CDN links introduced to `app/src/main/assets/webapp/`.
 - [ ] Any file/directory operations respect canonical path checks (Zip Slip & path traversal).
 - [ ] Sensitive/temporary files are properly ignored in `.gitignore`.
