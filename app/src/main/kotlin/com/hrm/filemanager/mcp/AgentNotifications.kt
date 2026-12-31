@@ -88,6 +88,7 @@ class AgentNotifications(private val context: Context) : Approver {
             .setContentText("Tap Stop to end it at once")
             // A group of its own: otherwise Android bundles the app's notifications and hides Stop.
             .setGroup(CONNECTED_CHANNEL)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC) // Keeps Stop there while the screen is captured.
             .setOngoing(true)
             .setContentIntent(openApp())
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Stop", broadcast(ACTION_STOP, 0, false))
@@ -97,6 +98,7 @@ class AgentNotifications(private val context: Context) : Approver {
         if (!manager.areNotificationsEnabled()) {
             throw ToolException("The user has to allow this first, but notifications are off for HRM File Manager. Ask the user to turn them on.")
         }
+        val isLocked = context.getSystemService(KeyguardManager::class.java).isKeyguardLocked
         val id = questions.incrementAndGet()
         val answer = ArrayBlockingQueue<Boolean>(1)
         answers[id] = answer
@@ -110,7 +112,9 @@ class AgentNotifications(private val context: Context) : Approver {
                     .setContentText(question)
                     .setStyle(NotificationCompat.BigTextStyle().bigText(question))
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
-                    .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                    // While the screen is shown on a laptop, Android 15 hides the text and the buttons of a private
+                    // notification. On the lock screen the question may name files or texts, so there it stays private.
+                    .setVisibility(if (isLocked) NotificationCompat.VISIBILITY_PRIVATE else NotificationCompat.VISIBILITY_PUBLIC)
                     .setOngoing(true)
                     .setTimeoutAfter(ANSWER_SECONDS * 1000)
                     .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Deny", broadcast(ACTION_ANSWER, id, false))

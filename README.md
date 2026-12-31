@@ -10,6 +10,23 @@
 
 ---
 
+## Watch it in one minute
+
+[![Teaser: your phone and your laptop, working as one](docs/teaser.jpg)](docs/teaser.mp4)
+
+Click the picture to play the video, with sound. Everything in it was recorded on a real phone.
+
+| When you want to... | Use |
+|---|---|
+| watch a video from the phone on the big screen | **Web Manager** in any browser |
+| take one picture out of a ZIP | **Web Manager**, which looks inside ZIPs |
+| use the phone like an external drive in Dolphin or GNOME Files | **SFTP Share** |
+| see and control a phone that is across the room | **Remote Control** |
+| let an AI agent do something on the phone | **AI Agents (MCP)** |
+| get a link, text or picture from the phone to the laptop | **Shared clipboard** and **Send to laptop** |
+
+**Install:** download the APK from the [latest release](https://github.com/hrmiitm/hrm-file-manager/releases/latest) and open it on the phone. The laptop needs nothing.
+
 ## Screenshots
 
 ![Android app: home, images, analytics, active share, dark mode](docs/screenshots/android-app.png)

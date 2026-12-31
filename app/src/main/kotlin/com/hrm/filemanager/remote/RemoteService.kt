@@ -151,6 +151,7 @@ class RemoteService : Service() {
             NotificationCompat.Builder(this, CHANNEL_ASK)
                 .setContentTitle("Show the screen again?")
                 .setGroup(CHANNEL_ASK)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC) // Otherwise hidden while the screen is captured.
                 .setContentText("Tap to let your laptop see this phone again")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -171,6 +172,7 @@ class RemoteService : Service() {
             NotificationCompat.Builder(this, CHANNEL_ASK)
                 .setContentTitle("Allow ${request.name} to see and control this phone?")
                 .setGroup(CHANNEL_ASK)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC) // Otherwise hidden while the screen is captured.
                 .setContentText("Tap to compare the code")
                 .setSmallIcon(android.R.drawable.ic_menu_view)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
